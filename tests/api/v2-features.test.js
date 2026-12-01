@@ -167,7 +167,7 @@ test('maxfiy xodim qo‘shish va majburiy parolni o‘zgartirish', async () => {
 
 test('Excel (.xlsx) va Word (.docx) eksporti statistika va barcha topshiriqlarni to‘g‘ri ko‘rsatadi', async () => {
   const { previewXlsx, previewDocx } = await import('../../src/preview.js');
-  const { t, admin, close } = await env();
+  const { t, admin, close } = await env({ realClock: true });
   try {
     const today = todayIn('Asia/Tashkent');
     const year = Number(today.slice(0, 4));
@@ -196,15 +196,17 @@ test('Excel (.xlsx) va Word (.docx) eksporti statistika va barcha topshiriqlarni
     const px = previewXlsx(xBuf);
     assert.equal(px.kind, 'xlsx');
     assert.equal(px.sheets.length, 2);
-    // 1-varaqda ham statistika raqamlari, ham 2 ta topshiriq bo‘lishi shart
     const s1Flat = px.sheets[0].rows.map((r) => r.join(' | '));
+    assert.ok(s1Flat.some((r) => r.includes('M A ʼ L U M O T')));
+    assert.ok(s1Flat.some((r) => r.includes('T/r') && r.includes('Hujjat sanasi') && r.includes('Topshiriqning mazmuni') && r.includes('Ijro uchun masʼul')));
     assert.ok(s1Flat.some((r) => r.includes('Jami topshiriqlar') && r.includes('2') && r.includes('100%')));
     assert.ok(s1Flat.some((r) => r.includes('Vaqtida bajarildi') && r.includes('50%')));
     assert.ok(s1Flat.some((r) => r.includes('EXP-1') && r.includes('Vaqtida bajarildi')));
     assert.ok(s1Flat.some((r) => r.includes('EXP-2') && r.includes('Jarayonda')));
-    // 2-varaqda statistika va tashkilot kesimi
+    // 2-varaqda statistika, choraklar va tashkilot kesimi
     const s2Flat = px.sheets[1].rows.map((r) => r.join(' | '));
     assert.ok(s2Flat.some((r) => r.includes('Samaradorlik (%)') && r.includes('50')));
+    assert.ok(s2Flat.some((r) => r.includes('1-chorak')));
 
     const docx = await fetch(`${t.base}/api/v1/reports/export.docx?year=${year}&month=${month}`, { headers: { Authorization: `Bearer ${admin}` } });
     assert.equal(docx.status, 200);
@@ -214,13 +216,60 @@ test('Excel (.xlsx) va Word (.docx) eksporti statistika va barcha topshiriqlarni
     assert.equal(dBuf.subarray(0, 2).toString(), 'PK'); // ZIP header
     const pd = previewDocx(dBuf);
     assert.equal(pd.kind, 'docx');
+    assert.ok(pd.paragraphs.some((p) => p.includes('M A ʼ L U M O T')));
+    assert.ok(pd.paragraphs.some((p) => p.includes('yil holatiga')));
     assert.ok(pd.tables.length >= 2);
     const statTbl = pd.tables[0].map((r) => r.join(' | '));
     assert.ok(statTbl.some((r) => r.includes('Jami topshiriqlar') && r.includes('2 ta')));
     assert.ok(statTbl.some((r) => r.includes('Vaqtida bajarildi') && r.includes('1 ta') && r.includes('50%')));
     const mainTbl = pd.tables[pd.tables.length - 1].map((r) => r.join(' | '));
+    assert.ok(mainTbl[0].includes('T/r') && mainTbl[0].includes('Hujjat sanasi') && mainTbl[0].includes('N/V №') && mainTbl[0].includes('Hujjat bandi'));
     assert.ok(mainTbl.some((r) => r.includes('EXP-1') && r.includes('Vaqtida bajarildi')));
     assert.ok(mainTbl.some((r) => r.includes('EXP-2') && r.includes('Jarayonda')));
+  } finally { await close(); }
+});
+
+test('choraklik (1-4 chorak), yillik va kunlik hisobot filtrlari (alohida xodim va barcha xodimlar bo‘yicha)', async () => {
+  const { previewXlsx, previewDocx } = await import('../../src/preview.js');
+  const { t, admin, close } = await env({ startAt: '2026-01-15T08:00:00Z' });
+  try {
+    const u1 = id(t, 'U001');
+    const u4 = id(t, 'U004');
+    // 1-chorak (Yanvar) -> U001 va U004
+    await t.api('POST', '/documents', { token: admin, body: newDoc({ number: 'Q1-1', deadline: '2026-02-10', assignee: u1 }) });
+    await t.api('POST', '/documents', { token: admin, body: newDoc({ number: 'Q1-2', deadline: '2026-02-10', assignee: u4 }) });
+    // 2-chorak (May) -> U001
+    t.clock.t = new Date('2026-05-10T08:00:00Z');
+    const admMay = (await t.login('admin')).access_token;
+    await t.api('POST', '/documents', { token: admMay, body: newDoc({ number: 'Q2-1', deadline: '2026-06-10', assignee: u1 }) });
+    // 3-chorak (Avgust) -> U004
+    t.clock.t = new Date('2026-08-20T08:00:00Z');
+    const admAug = (await t.login('admin')).access_token;
+    await t.api('POST', '/documents', { token: admAug, body: newDoc({ number: 'Q3-1', deadline: '2026-09-01', assignee: u4 }) });
+
+    // Umumiy 1-chorak
+    assert.equal((await t.api('GET', '/stats/summary?year=2026&quarter=1', { token: admAug })).body.total, 2);
+    // U001 ning 1-choragi va 2-choragi
+    assert.equal((await t.api('GET', `/stats/summary?year=2026&quarter=1&user_id=${u1}`, { token: admAug })).body.total, 1);
+    assert.equal((await t.api('GET', `/stats/summary?year=2026&quarter=2&user_id=${u1}`, { token: admAug })).body.total, 1);
+    assert.equal((await t.api('GET', `/stats/summary?year=2026&quarter=3&user_id=${u1}`, { token: admAug })).body.total, 0);
+    // Kunlik filtr (2026-05-10)
+    assert.equal((await t.api('GET', '/stats/summary?date=2026-05-10', { token: admAug })).body.total, 1);
+    assert.equal((await t.api('GET', '/tasks?date=2026-05-10', { token: admAug })).body.data[0].doc_number, 'Q2-1');
+    // month + quarter birga rad etiladi
+    assert.equal((await t.api('GET', '/stats/summary?year=2026&month=5&quarter=2', { token: admAug })).status, 422);
+
+    // Choraklik Excel & Word eksporti faqat shu chorakni chiqaradi
+    const q2Xlsx = await fetch(`${t.base}/api/v1/reports/export.xlsx?year=2026&quarter=2&user_id=${u1}`, { headers: { Authorization: `Bearer ${admAug}` } });
+    const q2Px = previewXlsx(Buffer.from(await q2Xlsx.arrayBuffer())).sheets[0].rows.map((r) => r.join(' | '));
+    assert.ok(q2Px.some((r) => r.includes('Q2-1')));
+    assert.ok(!q2Px.some((r) => r.includes('Q1-1')) && !q2Px.some((r) => r.includes('Q3-1')));
+
+    const q3Docx = await fetch(`${t.base}/api/v1/reports/export.docx?year=2026&quarter=3`, { headers: { Authorization: `Bearer ${admAug}` } });
+    const q3Pd = previewDocx(Buffer.from(await q3Docx.arrayBuffer()));
+    const q3Tbl = q3Pd.tables[q3Pd.tables.length - 1].map((r) => r.join(' | '));
+    assert.ok(q3Tbl.some((r) => r.includes('Q3-1')));
+    assert.ok(!q3Tbl.some((r) => r.includes('Q2-1')));
   } finally { await close(); }
 });
 

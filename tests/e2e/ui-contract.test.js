@@ -420,3 +420,30 @@ test('U001 shablon onboarding: dashboard yashiriladi, yangi xodim ro‘yxatdan o
     assert.match(newDocHtml, /Rustam Karimov/);
   } finally { await t.close(); }
 });
+
+test('yagona Hisobot tugmasi 2 usulni ochadi; choraklik va kunlik filtrlar ishlaydi', async () => {
+  const t = await startTestApp({ demo: false, realClock: true });
+  try {
+    const admin = await t.tokenFor('admin');
+    const today = todayIn('Asia/Tashkent');
+    await t.api('POST', '/documents', { token: admin, body: { number: 'UI-RPT-1', type: 'Xat', org_id: 1, deadline: addDays(today, 5), title: 'Hisobot testi', assignee: 1 } });
+
+    const adm = await openApp(t, 'admin', 'adminpass1');
+    const dash = adm.app();
+    // Ikkita alohida tugma o'rniga bitta umumiy "Hisobot" tugmasi ko'rinadi
+    assert.match(dash, /data-a="open-report"[^>]*>📊 Hisobot/);
+    assert.ok(!dash.includes('data-a="exp-xlsx"'));
+
+    // Bosilganda 2 xil yuklab olish usuli (Excel va Word) chiqadi
+    await adm.click({ a: 'open-report' });
+    const modal = adm.$('#global-modal').innerHTML;
+    assert.match(modal, /data-a="exp-xlsx"/);
+    assert.match(modal, /data-a="exp-docx"/);
+    await adm.click({ a: 'close-gmodal' });
+
+    // Davr turi: Choraklik (1-4 chorak) va Kunlik filtrlari
+    assert.match(adm.app(), /Choraklik/);
+    assert.match(adm.app(), /Kunlik/);
+    assert.match(adm.app(), /Yillik/);
+  } finally { await t.close(); }
+});

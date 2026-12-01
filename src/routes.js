@@ -84,7 +84,9 @@ const schemas = {
   tasksQuery: obj({
     status: { type: 'string', enum: TASK_STATUSES },
     year: { type: 'integer', minimum: 2000, maximum: 2100 },
+    quarter: { type: 'integer', minimum: 1, maximum: 4 },
     month: { type: 'integer', minimum: 1, maximum: 12 },
+    date: { type: 'string', format: 'date' },
     doc_id: id,
     user_id: id,
     org_id: id,
@@ -94,14 +96,18 @@ const schemas = {
   statsQuery: obj({
     status: { type: 'string', enum: TASK_STATUSES },
     year: { type: 'integer', minimum: 2000, maximum: 2100 },
+    quarter: { type: 'integer', minimum: 1, maximum: 4 },
     month: { type: 'integer', minimum: 1, maximum: 12 },
+    date: { type: 'string', format: 'date' },
     user_id: id,
     org_id: id,
   }),
   exportQuery: obj({
     status: { type: 'string', enum: TASK_STATUSES },
     year: { type: 'integer', minimum: 2000, maximum: 2100 },
+    quarter: { type: 'integer', minimum: 1, maximum: 4 },
     month: { type: 'integer', minimum: 1, maximum: 12 },
+    date: { type: 'string', format: 'date' },
     org_id: id,
     user_id: id,
     doc_id: id,
@@ -239,7 +245,7 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
     {
       method: 'DELETE', path: '/attachments/:id', status: 204, roles: ['admin'], tags: ['Fayllar'],
       summary: 'Biriktirilgan faylni oʻchirish (faqat admin)',
-      handler: ({ params, ctx }) => svc.deleteAttachment(ctx, params.id),
+      async handler({ params, ctx }) { await svc.deleteAttachment(ctx, params.id); return new Reply(204); },
     },
 
     // ---------- topshiriqlar ----------
@@ -272,11 +278,11 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
     // ---------- maʼlumotnomalar va hisobotlar ----------
     {
       method: 'GET', path: '/users', tags: ['Maʼlumotnomalar'], summary: 'Xodimlar roʻyxati (ID kodlarini faqat admin koʻradi)',
-      handler: ({ user }) => ({ data: svc.listUsers(user) }),
+      handler: async ({ user }) => ({ data: await svc.listUsers(user) }),
     },
     {
       method: 'GET', path: '/organizations', tags: ['Maʼlumotnomalar'], summary: 'Tashkilotlar roʻyxati',
-      handler: () => ({ data: svc.listOrgs() }),
+      handler: async () => ({ data: await svc.listOrgs() }),
     },
     {
       method: 'POST', path: '/organizations', status: 201, roles: MANAGERS, tags: ['Maʼlumotnomalar'],
@@ -301,7 +307,7 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
     },
     {
       method: 'GET', path: '/sms', roles: MANAGERS, tags: ['Hisobotlar'], summary: 'SMS navbati',
-      handler: ({ user }) => ({ data: svc.listSms(user) }),
+      handler: async ({ user }) => ({ data: await svc.listSms(user) }),
     },
     {
       method: 'GET', path: '/audit', roles: ['admin'], tags: ['Hisobotlar'], summary: 'Audit jurnali (faqat admin)',
@@ -365,7 +371,7 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
     // ---- Integratsiyalar ----
     {
       method: 'GET', path: '/integrations', roles: ['admin'], tags: ['Integratsiya'], summary: 'Barcha integratsiya sozlamalari',
-      handler: ({ user }) => ({ data: svc.getIntegrations(user) }),
+      handler: async ({ user }) => ({ data: await svc.getIntegrations(user) }),
     },
     {
       method: 'POST', path: '/integrations/:key', roles: ['admin'], tags: ['Integratsiya'], summary: 'Integratsiya saqlash yoki test qilish',
@@ -374,7 +380,7 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
     },
     {
       method: 'DELETE', path: '/integrations/:key', status: 204, roles: ['admin'], tags: ['Integratsiya'], summary: 'Integratsiyani oʻchirish',
-      handler: ({ params, ctx }) => svc.deleteIntegration(ctx, params.key),
+      async handler({ params, ctx }) { await svc.deleteIntegration(ctx, params.key); return new Reply(204); },
     },
 
     // ---- Bildirishnomalar ----

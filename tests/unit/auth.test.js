@@ -7,6 +7,8 @@ import { openDb } from '../../src/db.js';
 const SECRET = 's'.repeat(40);
 const NOW = Date.UTC(2026, 10, 7, 8, 0, 0);
 const code = (fn) => { try { fn(); } catch (e) { return e.code; } return null; };
+const codeSync = code;
+const asyncCode = async (fn) => { try { await fn(); } catch (e) { return e.code; } return null; };
 
 test('JWT: imzolash va tekshirish', () => {
   const t = signJwt({ sub: 1, typ: 'access' }, SECRET, { ttlSec: 60, now: NOW });
@@ -85,30 +87,30 @@ test('token xizmati: ishlatilgan refresh qayta kelsa — barcha tokenlar bekor (
   const { svc, user, load } = await tokenEnv();
   const t1 = await svc.issue(user);
   const { tokens: t2 } = await svc.rotate(t1.refresh_token, load);
-  assert.equal(await code(() => svc.rotate(t1.refresh_token, load)), 'token_reuse');
-  assert.equal(await code(() => svc.rotate(t2.refresh_token, load)), 'token_reuse'); // yangisi ham bekor bo‘lgan
+  assert.equal(await asyncCode(() => svc.rotate(t1.refresh_token, load)), 'token_reuse');
+  assert.equal(await asyncCode(() => svc.rotate(t2.refresh_token, load)), 'token_reuse'); // yangisi ham bekor bo‘lgan
 });
 
 test('token xizmati: logout, muddat va faol bo‘lmagan foydalanuvchi', async () => {
   const { svc, user, load, clock } = await tokenEnv();
   const t = await svc.issue(user);
   assert.equal(await svc.revoke(t.refresh_token), true);
-  assert.equal(await code(() => svc.rotate(t.refresh_token, load)), 'token_reuse');
+  assert.equal(await asyncCode(() => svc.rotate(t.refresh_token, load)), 'token_reuse');
   assert.equal(await svc.revoke('garbage'), false);
 
   const t2 = await svc.issue(user);
-  assert.equal(await code(() => svc.rotate(t2.refresh_token, () => ({ ...user, active: 0 }))), 'invalid_token');
+  assert.equal(await asyncCode(() => svc.rotate(t2.refresh_token, () => ({ ...user, active: 0 }))), 'invalid_token');
   const t3 = await svc.issue(user);
   clock.t += 3601_000;
-  assert.equal(await code(() => svc.rotate(t3.refresh_token, load)), 'token_expired');
+  assert.equal(await asyncCode(() => svc.rotate(t3.refresh_token, load)), 'token_expired');
 });
 
 test('token xizmati: bazada yo‘q jti rad etiladi; revokeAllForUser ishlaydi', async () => {
   const { svc, user, load, db } = await tokenEnv();
   const t = await svc.issue(user);
   await db.run('DELETE FROM refresh_tokens');
-  assert.equal(await code(() => svc.rotate(t.refresh_token, load)), 'invalid_token');
+  assert.equal(await asyncCode(() => svc.rotate(t.refresh_token, load)), 'invalid_token');
   const t2 = await svc.issue(user);
   await svc.revokeAllForUser(1);
-  assert.equal(await code(() => svc.rotate(t2.refresh_token, load)), 'token_reuse');
+  assert.equal(await asyncCode(() => svc.rotate(t2.refresh_token, load)), 'token_reuse');
 });

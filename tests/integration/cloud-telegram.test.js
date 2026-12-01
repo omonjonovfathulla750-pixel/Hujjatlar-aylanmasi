@@ -140,8 +140,8 @@ test('Telegram bulut arxivi, bot /start + ulash, topshiriq yuborish va arxiv UI/
     // Admin va xodim o'z Telegram chat_id sini /start link_ va /ulash orqali bog'laydi
     const linkInfo = await t.api('GET', '/auth/telegram-link', { token: u4Tok });
     assert.equal(linkInfo.status, 200);
-    assert.match(linkInfo.body.deep_link, /t\.me\/hujjat_nazorat_bot\?start=link_/);
-    const linkToken = linkInfo.body.deep_link.split('?start=')[1];
+    assert.match(linkInfo.body.url, /t\.me\/hujjat_nazorat_bot\?start=link_/);
+    const linkToken = linkInfo.body.url.split('?start=')[1];
 
     const startRes = await t.api('POST', '/telegram/webhook', {
       body: {
@@ -188,7 +188,7 @@ test('Telegram bulut arxivi, bot /start + ulash, topshiriq yuborish va arxiv UI/
     // Fayl ARCHIVE_CHAT_ID ga yuborilgan va DB da lokal BLOB saqlanmagan
     const archiveDocPush = calls.find((c) => c.method === 'sendDocument' && c.payload.chat_id === '-1004487202108');
     assert.ok(archiveDocPush);
-    const dbAtt = await t.repo.attachmentById(upDoc.id);
+    const dbAtt = await t.repo.attachmentBlobById(upDoc.id);
     assert.equal(dbAtt.data, null);
     assert.equal(dbAtt.tg_file_id, upDoc.tg_file_id);
 
@@ -207,7 +207,7 @@ test('Telegram bulut arxivi, bot /start + ulash, topshiriq yuborish va arxiv UI/
     const u4Push = calls.find((c) => c.method === 'sendDocument' && c.payload.chat_id === '9004');
     assert.ok(u4Push);
     assert.equal(u4Push.payload.document, upDoc.tg_file_id);
-    assert.match(u4Push.payload.caption, /Hurmatli Rahimov Jasur, sizga .*TG-DOC-1.* nazorat varaqasi biriktirildi\. Ijro muddati:/);
+    assert.match(u4Push.payload.caption, /Hurmatli Rahimov Jasur.*, sizga .*TG-DOC-1.* nazorat varaqasi biriktirildi\. Ijro muddati:/);
 
     // 3) Xodim javob yuborishda iqtibos bo'sh bo'lsa 422, to'ldirilsa Telegram arxiv + Arxiv bo'limi + rahbar xabari
     const emptyForm = new FormData();
@@ -238,13 +238,15 @@ test('Telegram bulut arxivi, bot /start + ulash, topshiriq yuborish va arxiv UI/
     assert.ok(mgrDoc);
     assert.match(mgrDoc.payload.caption, /Barcha topshiriqlar ijrosi bajarildi va ilova qilindi/);
 
-    // Arxiv bo'limi (GET /archive) iqtibos va fayl havolasini qaytaradi
+    // Arxiv bo'limi (GET /archive) iqtibos va fayl havolasini qaytaradi (hujjat fayli + javob fayli = 2 ta)
     const archRes = await t.api('GET', '/archive', { token: admin });
     assert.equal(archRes.status, 200);
-    assert.equal(archRes.body.data.length, 1);
-    assert.equal(archRes.body.data[0].doc_number, 'TG-DOC-1');
-    assert.equal(archRes.body.data[0].completion_note, 'Barcha topshiriqlar ijrosi bajarildi va ilova qilindi');
-    assert.equal(archRes.body.data[0].files[0].tg_file_id, respJson.tg_file_id);
+    assert.equal(archRes.body.data.length, 2);
+    const respArch = archRes.body.data.find((x) => x.kind === 'response');
+    assert.ok(respArch);
+    assert.equal(respArch.doc_number, 'TG-DOC-1');
+    assert.equal(respArch.completion_note, 'Barcha topshiriqlar ijrosi bajarildi va ilova qilindi');
+    assert.equal(respArch.tg_file_id, respJson.tg_file_id);
   } finally {
     await t.close();
   }

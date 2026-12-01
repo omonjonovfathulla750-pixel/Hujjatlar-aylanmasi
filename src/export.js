@@ -147,7 +147,7 @@ function createSharedStrings() {
 }
 
 // Har bir qator: { cells: Array<string|number|{v, s}>, ht?: number, s?: number }
-function buildSheetXml(rowDefs, colWidths, sst, active = false) {
+function buildSheetXml(rowDefs, colWidths, sst, active = false, merges = []) {
   const maxCol = Math.max(1, colWidths.length, ...rowDefs.map((r) => r.cells.length));
   const maxRow = Math.max(1, rowDefs.length);
   const dim = `A1:${colLetter(maxCol - 1)}${maxRow}`;
@@ -174,12 +174,21 @@ function buildSheetXml(rowDefs, colWidths, sst, active = false) {
     return `<row r="${ri + 1}"${htAttr}>${cellsXml}</row>`;
   }).filter(Boolean).join('');
 
+  const mergeXml = merges.length
+    ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
+    : '';
+
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="${dim}"/><sheetViews><sheetView${active ? ' tabSelected="1"' : ''} workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="18"/>${colsXml}<sheetData>${body}</sheetData></worksheet>`;
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="${dim}"/><sheetViews><sheetView${active ? ' tabSelected="1"' : ''} workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="18"/>${colsXml}<sheetData>${body}</sheetData>${mergeXml}<pageSetup orientation="landscape" paperSize="9" fitToWidth="1" fitToHeight="0"/></worksheet>`;
 }
+
+const OFFICIAL_HDR_1 = 'Oʻzbekiston Respublikasi Ichki ishlar vazirligida nazoratga olinib';
+const OFFICIAL_HDR_2 = 'ijrosi taʼminlanishi lozim boʻlgan topshiriqlar toʻgʻrisida';
+const OFFICIAL_HDR_3 = 'M A ʼ L U M O T';
 
 export function buildXlsx({
   title = 'Hujjat aylanish tizimi — Ijro nazorati hisoboti',
+  asOfDate = '',
   periodLabel,
   generatedAt = '',
   filterNote = '',
@@ -189,6 +198,7 @@ export function buildXlsx({
   rows = [],
   orgStats = [],
   userStats = [],
+  quarterlyStats = [],
   monthlyStats = [],
 }) {
   const sst = createSharedStrings();
@@ -196,11 +206,17 @@ export function buildXlsx({
   const sProgPct = pctPart(summary.prog, summary.total);
   const sLatePct = pctPart(summary.late, summary.total);
   const sNewPct = pctPart(summary.new, summary.total);
+  const holatText = asOfDate ? `${asOfDate} yil holatiga` : (generatedAt ? `${generatedAt} holatiga` : '');
+  const metaText = `Davr: ${periodLabel}${generatedAt ? ' · Shakllantirildi: ' + generatedAt : ''}${filterNote ? ' · Filtr: ' + filterNote : ''}`;
 
-  // Stilar: 0=oddiy, 1=jadval sarlavha, 2=oddiy katak, 3=katta sarlavha, 4=bo'lim sarlavha, 5=qalin matn
+  // Stilar: 0=oddiy, 1=zaytun-yashil (#C4D79B) jadval sarlavha qora qalin matn + qora chegara,
+  // 2=oddiy katak (qora chegara), 3=markazlashtirilgan katta sarlavha, 4=bo'lim sarlavhasi,
+  // 5=qalin matn (qora chegara), 6=o'ng tekislangan holat sanasi, 7=markazlashgan oddiy katak (T/r, sana)
   const sheet1Rows = [
-    { ht: 26, cells: [{ v: title, s: 3 }] },
-    { ht: 20, cells: [{ v: `Davr: ${periodLabel}${generatedAt ? ' · Shakllantirildi: ' + generatedAt : ''}${filterNote ? ' · Filtr: ' + filterNote : ''}`, s: 0 }] },
+    { ht: 22, cells: [{ v: OFFICIAL_HDR_1, s: 3 }] },
+    { ht: 22, cells: [{ v: OFFICIAL_HDR_2, s: 3 }] },
+    { ht: 24, cells: [{ v: OFFICIAL_HDR_3, s: 3 }] },
+    { ht: 19, cells: [{ v: metaText, s: 0 }, '', '', '', '', '', '', { v: holatText, s: 6 }] },
     { cells: [] },
     { ht: 22, cells: [{ v: '1. Umumiy ijro statistikasi', s: 4 }] },
     { ht: 24, s: 1, cells: ['Koʻrsatkich', 'Soni / Qiymat', 'Ulushi (%)', 'Izoh'] },
@@ -213,38 +229,37 @@ export function buildXlsx({
     { cells: [{ v: 'Oʻrtacha bajarilish (kun)', s: 5 }, summary.avg_days, '—', 'Topshiriq yopilishining oʻrtacha muddati'] },
     { cells: [{ v: 'Jami hujjatlar soni', s: 5 }, docCount, '—', 'Hisobotdagi hujjatlar'] },
     { cells: [] },
-    { ht: 22, cells: [{ v: '2. Hujjatlar va topshiriqlar ijrosi', s: 4 }] },
+    { ht: 22, cells: [{ v: '2. Hujjatlar va topshiriqlar ijrosi', s: 4 }, '', '', '', '', '', '', '', '', { v: holatText, s: 6 }] },
     {
-      ht: 26,
+      ht: 32,
       s: 1,
       cells: [
-        '№', 'Hujjat raqami', 'Turi', 'Tashkilot', 'Boʻlim', 'Mazmuni',
-        'Muhimlik', 'Topshiriq', 'Bajaruvchi', 'Koʻrilgan vaqt', 'Muddat', 'Bajarilgan sana', 'Holat',
+        'T/r', 'Hujjat sanasi', 'Hujjat raqami', 'N/V №', 'Hujjat nomi',
+        'Hujjat bandi', 'Topshiriqning mazmuni', 'Ijro uchun masʼul', 'Ijro muddati', 'Ijro holati',
       ],
     },
     ...(rows.length
       ? rows.map((r, i) => ({
+        ht: 28,
         cells: [
-          i + 1,
-          r.number,
-          r.type,
-          r.org,
-          r.department || '—',
-          r.docTitle,
-          r.priorityLabel,
+          { v: `${i + 1}.`, s: 7 },
+          { v: r.createdDate || '—', s: 7 },
+          { v: r.number, s: 7 },
+          { v: r.nvNumber || '—', s: 7 },
+          `${r.docTitle}${r.type ? ' (' + r.type + ')' : ''}`,
+          r.docClause || r.org || '—',
           r.taskTitle,
           r.assignee,
-          r.viewedAt || 'Koʻrilmagan',
-          r.deadline,
-          r.doneDate || '—',
-          r.statusLabel,
+          { v: r.doneDate && r.doneDate !== '—' ? `${r.deadline} (Bajarildi: ${r.doneDate})` : r.deadline, s: 7 },
+          { v: r.statusLabel, s: 7 },
         ],
       }))
-      : [{ cells: ['—', '—', '—', '—', '—', 'Tanlangan filtr boʻyicha topshiriqlar topilmadi', '—', '—', '—', '—', '—', '—', '—'] }]),
+      : [{ cells: ['—', '—', '—', '—', '—', '—', 'Tanlangan filtr boʻyicha topshiriqlar topilmadi', '—', '—', '—'] }]),
   ];
 
   const statRows = [
-    { ht: 26, cells: [{ v: `Statistika (${periodLabel})`, s: 3 }] },
+    { ht: 24, cells: [{ v: `${title} — Statistika (${periodLabel})`, s: 3 }] },
+    { ht: 18, cells: [{ v: holatText, s: 6 }] },
     { cells: [] },
     { ht: 24, s: 1, cells: ['Koʻrsatkich', 'Qiymat', 'Ulushi (%)'] },
     { cells: ['Jami topshiriqlar', summary.total, '100%'] },
@@ -256,6 +271,15 @@ export function buildXlsx({
     { cells: ['Oʻrtacha bajarilish (kun)', summary.avg_days, '—'] },
     { cells: ['Jami hujjatlar', docCount, '—'] },
   ];
+
+  if (quarterlyStats.length) {
+    statRows.push({ cells: [] });
+    statRows.push({ ht: 22, cells: [{ v: 'Choraklar boʻyicha taqsimot (1–4 chorak)', s: 4 }] });
+    statRows.push({ ht: 24, s: 1, cells: ['Chorak', 'Jami', 'Vaqtida bajarildi', 'Jarayonda', 'Muddatdan oshdi', 'Samaradorlik (%)'] });
+    for (const q of quarterlyStats) {
+      statRows.push({ cells: [q.label, q.total, q.ok, q.prog, q.late, `${q.pct}%`] });
+    }
+  }
 
   if (orgStats.length) {
     statRows.push({ cells: [] });
@@ -284,40 +308,48 @@ export function buildXlsx({
     }
   }
 
-  const sheet1Xml = buildSheetXml(sheet1Rows, [6, 16, 18, 28, 20, 32, 14, 28, 24, 20, 14, 16, 20], sst, true);
-  const sheet2Xml = buildSheetXml(statRows, [34, 18, 18, 22, 18, 18], sst, false);
+  const sheet1Xml = buildSheetXml(
+    sheet1Rows,
+    [7, 15, 16, 12, 28, 22, 42, 24, 18, 18],
+    sst,
+    true,
+    ['A1:J1', 'A2:J2', 'A3:J3', 'A4:G4', 'H4:J4'],
+  );
+  const sheet2Xml = buildSheetXml(statRows, [34, 18, 18, 22, 18, 18], sst, false, ['A1:F1', 'A2:F2']);
 
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <fonts count="4">
-    <font><sz val="11"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
-    <font><b/><sz val="14"/><color rgb="FF1F4E78"/><name val="Calibri"/></font>
-    <font><b/><sz val="11"/><color rgb="FF1F4E78"/><name val="Calibri"/></font>
+    <font><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FF000000"/><name val="Calibri"/></font>
+    <font><b/><sz val="13"/><color rgb="FF000000"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FF1E293B"/><name val="Calibri"/></font>
   </fonts>
   <fills count="4">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/></patternFill></fill>
-    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFC4D79B"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEEF3E2"/></patternFill></fill>
   </fills>
   <borders count="2">
     <border><left/><right/><top/><bottom/><diagonal/></border>
     <border>
-      <left style="thin"><color rgb="FFD9D9D9"/></left>
-      <right style="thin"><color rgb="FFD9D9D9"/></right>
-      <top style="thin"><color rgb="FFD9D9D9"/></top>
-      <bottom style="thin"><color rgb="FFD9D9D9"/></bottom>
+      <left style="thin"><color rgb="FF000000"/></left>
+      <right style="thin"><color rgb="FF000000"/></right>
+      <top style="thin"><color rgb="FF000000"/></top>
+      <bottom style="thin"><color rgb="FF000000"/></bottom>
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="6">
+  <cellXfs count="8">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="3" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
     <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="top" wrapText="1"/></xf>
   </cellXfs>
 </styleSheet>`;
 
@@ -375,31 +407,36 @@ export function buildXlsx({
   ]);
 }
 
-function wCell(text, widthDxa, { bold = false, fill = null, color = null } = {}) {
+function wCell(text, widthDxa, { bold = false, fill = null, color = null, align = 'left' } = {}) {
   const shd = fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>` : '';
-  const txtColor = color || (bold && fill ? 'FFFFFF' : '0F172A');
+  const txtColor = color || '000000';
   const rPr = `<w:rPr>${bold ? '<w:b/>' : ''}<w:color w:val="${txtColor}"/><w:sz w:val="18"/></w:rPr>`;
-  return `<w:tc><w:tcPr><w:tcW w:w="${widthDxa}" w:type="dxa"/>${shd}<w:tcMar><w:top w:w="80" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tcMar></w:tcPr><w:p><w:r>${rPr}<w:t xml:space="preserve">${xmlEsc(text)}</w:t></w:r></w:p></w:tc>`;
+  const jc = align !== 'left' ? `<w:jc w:val="${align}"/>` : '';
+  const lines = String(text ?? '').split('\n');
+  const runs = lines.map((ln, idx) => `${idx > 0 ? '<w:br/>' : ''}<w:t xml:space="preserve">${xmlEsc(ln)}</w:t>`).join('');
+  return `<w:tc><w:tcPr><w:tcW w:w="${widthDxa}" w:type="dxa"/>${shd}<w:vAlign w:val="${bold ? 'center' : 'top'}"/><w:tcMar><w:top w:w="70" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tcMar></w:tcPr><w:p>${jc ? `<w:pPr>${jc}</w:pPr>` : ''}<w:r>${rPr}${runs}</w:r></w:p></w:tc>`;
 }
 
-function wTable(headers, rows, colWidths) {
+function wTable(headers, rows, colWidths, { centerCols = [] } = {}) {
   const totalWidth = colWidths.reduce((s, w) => s + w, 0);
   const grid = `<w:tblGrid>${colWidths.map((w) => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
   const borders = `<w:tblBorders>
-    <w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
-    <w:left w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
-    <w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
-    <w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
-    <w:insideH w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
-    <w:insideV w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+    <w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+    <w:left w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+    <w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+    <w:right w:val="single" w:sz="6" w:space="0" w:color="000000"/>
+    <w:insideH w:val="single" w:sz="4" w:space="0" w:color="000000"/>
+    <w:insideV w:val="single" w:sz="4" w:space="0" w:color="000000"/>
   </w:tblBorders>`;
-  const hdrRow = `<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>${headers.map((h, i) => wCell(h, colWidths[i], { bold: true, fill: '1F4E78', color: 'FFFFFF' })).join('')}</w:tr>`;
-  const bodyRows = rows.map((r, ri) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((c, ci) => wCell(c, colWidths[ci], ri % 2 === 1 ? { fill: 'F8FAFC' } : {})).join('')}</w:tr>`).join('');
+  const cSet = new Set(centerCols);
+  const hdrRow = `<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>${headers.map((h, i) => wCell(h, colWidths[i], { bold: true, fill: 'C4D79B', color: '000000', align: 'center' })).join('')}</w:tr>`;
+  const bodyRows = rows.map((r, ri) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${r.map((c, ci) => wCell(c, colWidths[ci], { ...(ri % 2 === 1 ? { fill: 'F8FAF5' } : {}), align: cSet.has(ci) ? 'center' : 'left' })).join('')}</w:tr>`).join('');
   return `<w:tbl><w:tblPr><w:tblW w:w="${totalWidth}" w:type="dxa"/>${borders}<w:tblLayout w:type="fixed"/></w:tblPr>${grid}${hdrRow}${bodyRows}</w:tbl>`;
 }
 
 export function buildDocx({
-  title,
+  title = '',
+  asOfDate = '',
   periodLabel,
   generatedAt,
   filterNote = '',
@@ -409,11 +446,13 @@ export function buildDocx({
   rows = [],
   orgStats = [],
   userStats = [],
+  quarterlyStats = [],
 }) {
   const sOkPct = pctPart(summary.ok, summary.total);
   const sProgPct = pctPart(summary.prog, summary.total);
   const sLatePct = pctPart(summary.late, summary.total);
   const sNewPct = pctPart(summary.new, summary.total);
+  const holatText = asOfDate ? `${asOfDate} yil holatiga` : `${generatedAt} holatiga`;
 
   // A4 Landscape kontent kengligi = 16838 - 720 - 720 = 15398 dxa
   const statTable = wTable(
@@ -429,66 +468,81 @@ export function buildDocx({
       ['Jami hujjatlar soni', `${docCount} ta`, 'Hisobotdagi hujjatlar'],
     ],
     [5200, 3200, 6998],
+    { centerCols: [1] },
   );
 
   let secNo = 2;
-  let orgSection = '';
+  let extraSections = '';
+  const appendTableSec = (heading, headers, bodyRows, widths) => {
+    if (!bodyRows.length) return;
+    const tbl = wTable(headers, bodyRows, widths, { centerCols: [1, 2, 3, 4, 5] });
+    extraSections += `<w:p><w:pPr><w:spacing w:before="200" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${secNo}. ${heading}</w:t></w:r></w:p>${tbl}`;
+    secNo += 1;
+  };
+
+  if (quarterlyStats.length) {
+    appendTableSec(
+      'Choraklar boʻyicha koʻrsatkichlar',
+      ['Chorak', 'Jami', 'Vaqtida bajarildi', 'Jarayonda', 'Muddatdan oshdi', 'Samaradorlik'],
+      quarterlyStats.map((q) => [q.label, `${q.total} ta`, `${q.ok} ta`, `${q.prog} ta`, `${q.late} ta`, `${q.pct}%`]),
+      [5398, 1800, 2200, 2000, 2200, 1800],
+    );
+  }
   if (orgStats.length) {
-    const orgTable = wTable(
+    appendTableSec(
+      'Tashkilotlar boʻyicha koʻrsatkichlar',
       ['Tashkilot', 'Jami', 'Vaqtida bajarildi', 'Jarayonda', 'Muddatdan oshdi', 'Samaradorlik'],
       orgStats.map((o) => [o.name, `${o.total} ta`, `${o.ok} ta`, `${o.prog} ta`, `${o.late} ta`, `${o.pct}%`]),
       [5398, 1800, 2200, 2000, 2200, 1800],
     );
-    orgSection = `<w:p><w:pPr><w:spacing w:before="240" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>${secNo}. Tashkilotlar boʻyicha koʻrsatkichlar</w:t></w:r></w:p>${orgTable}`;
-    secNo += 1;
   }
-
-  let userSection = '';
   if (userStats.length) {
-    const userTable = wTable(
+    appendTableSec(
+      'Xodimlar boʻyicha koʻrsatkichlar',
       ['Xodim', 'Jami', 'Vaqtida bajarildi', 'Jarayonda', 'Muddatdan oshdi', 'Samaradorlik'],
       userStats.map((u) => [u.name, `${u.total} ta`, `${u.ok} ta`, `${u.prog} ta`, `${u.late} ta`, `${u.pct}%`]),
       [5398, 1800, 2200, 2000, 2200, 1800],
     );
-    userSection = `<w:p><w:pPr><w:spacing w:before="240" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>${secNo}. Xodimlar boʻyicha koʻrsatkichlar</w:t></w:r></w:p>${userTable}`;
-    secNo += 1;
   }
 
-  const docRows = rows.map((r, i) => {
-    const orgDept = r.department && r.department !== '—' ? `${r.org} / ${r.department}` : r.org;
-    const timeline = r.doneDate && r.doneDate !== '—' ? `${r.deadline} → ${r.doneDate}` : r.deadline;
-    return [
-      String(i + 1),
-      `${r.number} (${r.type})`,
-      orgDept,
-      r.docTitle,
-      r.priorityLabel || '—',
-      r.taskTitle || r.docTitle,
-      r.assignee,
-      r.viewedAt || 'Koʻrilmagan',
-      timeline,
-      r.statusLabel,
-    ];
-  });
+  const docRows = rows.map((r, i) => [
+    `${i + 1}.`,
+    r.createdDate || '—',
+    r.number,
+    r.nvNumber || '—',
+    `${r.docTitle}${r.type ? ' (' + r.type + ')' : ''}`,
+    r.docClause || r.org || '—',
+    r.taskTitle || r.docTitle,
+    r.assignee,
+    r.doneDate && r.doneDate !== '—' ? `${r.deadline}\n(Bajarildi: ${r.doneDate})` : r.deadline,
+    r.statusLabel,
+  ]);
   const mainTable = wTable(
-    ['№', 'Hujjat va turi', 'Tashkilot / Boʻlim', 'Mazmuni', 'Muhimlik', 'Topshiriq', 'Bajaruvchi', 'Koʻrilgan vaqt', 'Muddat / Bajarildi', 'Holat'],
-    docRows.length ? docRows : [['—', '—', '—', 'Tanlangan filtr boʻyicha topshiriqlar topilmadi', '—', '—', '—', '—', '—', '—']],
-    [500, 1400, 2200, 2500, 1100, 2198, 1900, 1200, 1300, 1100],
+    ['T/r', 'Hujjat sanasi', 'Hujjat raqami', 'N/V №', 'Hujjat nomi', 'Hujjat bandi', 'Topshiriqning mazmuni', 'Ijro uchun masʼul', 'Ijro muddati', 'Ijro holati'],
+    docRows.length ? docRows : [['—', '—', '—', '—', '—', '—', 'Tanlangan filtr boʻyicha topshiriqlar topilmadi', '—', '—', '—']],
+    [550, 1150, 1250, 900, 2150, 1550, 3598, 1850, 1200, 1200],
+    { centerCols: [0, 1, 2, 3, 8, 9] },
   );
 
-  const mainTitle = `${secNo}. Hujjatlar va topshiriqlar ijrosi`;
   const metaLine = `Davr: ${periodLabel} · Shakllantirildi: ${generatedAt}${filterNote ? ' · Filtr: ' + filterNote : ''}`;
+  const customTitlePara = title && !title.startsWith(OFFICIAL_HDR_1)
+    ? `<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="60"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="000000"/><w:sz w:val="22"/></w:rPr><w:t xml:space="preserve">${xmlEsc(title)}</w:t></w:r></w:p>`
+    : '';
 
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
-    <w:p><w:pPr><w:spacing w:after="100"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="1F4E78"/><w:sz w:val="32"/></w:rPr><w:t xml:space="preserve">${xmlEsc(title)}</w:t></w:r></w:p>
-    <w:p><w:pPr><w:spacing w:after="200"/></w:pPr><w:r><w:rPr><w:color w:val="64748B"/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${xmlEsc(metaLine)}</w:t></w:r></w:p>
-    <w:p><w:pPr><w:spacing w:before="120" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>1. Umumiy ijro statistikasi</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="20"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="000000"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">${xmlEsc(OFFICIAL_HDR_1)}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="20"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="000000"/><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve">${xmlEsc(OFFICIAL_HDR_2)}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val="000000"/><w:sz w:val="26"/></w:rPr><w:t xml:space="preserve">${xmlEsc(OFFICIAL_HDR_3)}</w:t></w:r></w:p>
+    ${customTitlePara}
+    <w:p><w:pPr><w:jc w:val="right"/><w:spacing w:after="40"/></w:pPr><w:r><w:rPr><w:b/><w:i/><w:color w:val="000000"/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${xmlEsc(holatText)}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:spacing w:after="160"/></w:pPr><w:r><w:rPr><w:color w:val="475569"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${xmlEsc(metaLine)}</w:t></w:r></w:p>
+    <w:p><w:pPr><w:spacing w:before="80" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>1. Umumiy ijro statistikasi</w:t></w:r></w:p>
     ${statTable}
-    ${orgSection}
-    ${userSection}
-    <w:p><w:pPr><w:spacing w:before="240" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>${mainTitle}</w:t></w:r></w:p>
+    ${extraSections}
+    <w:p><w:pPr><w:spacing w:before="220" w:after="40"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="22"/></w:rPr><w:t>${secNo}. Hujjatlar va topshiriqlar ijrosi (Nazorat jadvali)</w:t></w:r></w:p>
+    <w:p><w:pPr><w:jc w:val="right"/><w:spacing w:after="60"/></w:pPr><w:r><w:rPr><w:b/><w:i/><w:color w:val="000000"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">${xmlEsc(holatText)}</w:t></w:r></w:p>
     ${mainTable}
     <w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="720" w:right="720" w:bottom="720" w:left="720"/></w:sectPr>
   </w:body>

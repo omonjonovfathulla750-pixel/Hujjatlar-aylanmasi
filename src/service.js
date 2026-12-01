@@ -234,15 +234,20 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
     return items;
   }
 
-  function inPeriod(item, year, month) {
+  function inPeriod(item, year, month, quarter = null, date = null) {
+    if (date) return item.date === date;
     if (year && !item.date.startsWith(`${year}-`)) return false;
     if (month && Number(item.date.slice(5, 7)) !== month) return false;
+    if (quarter && Math.ceil(Number(item.date.slice(5, 7)) / 3) !== quarter) return false;
     return true;
   }
 
-  function checkPeriod({ year, month }) {
-    if (month && !year) throw unprocessable('month uchun year ham kerak');
+  function checkPeriod({ year, month, quarter }) {
+    if ((month || quarter) && !year) throw unprocessable('month/quarter uchun year ham kerak');
+    if (month && quarter) throw unprocessable('month va quarter bir vaqtda berilmasin');
   }
+
+  const fmtDmy = (iso) => (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : String(iso || '—'));
 
   async function activeUserOrThrow(id, { executor = false, message, r = repo }) {
     const u = await r.userById(id);
@@ -1011,7 +1016,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
 
     async listTasks(user, f) {
       checkPeriod(f);
-      let items = (await scopedTasks(user, f)).filter((x) => inPeriod(x, f.year, f.month));
+      let items = (await scopedTasks(user, f)).filter((x) => inPeriod(x, f.year, f.month, f.quarter, f.date));
       if (f.status) items = items.filter((x) => x.status === f.status);
       items.sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
       return paginate(items, f.page, f.per_page);
@@ -1019,10 +1024,10 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
 
     async stats(user, f) {
       checkPeriod(f);
-      const year = f.year || Number(today().slice(0, 4));
-      let items = (await scopedTasks(user, f)).filter((x) => inPeriod(x, year, f.month));
+      const year = f.year || (f.date ? Number(f.date.slice(0, 4)) : Number(today().slice(0, 4)));
+      let items = (await scopedTasks(user, f)).filter((x) => inPeriod(x, year, f.month, f.quarter, f.date));
       if (f.status) items = items.filter((x) => x.status === f.status);
-      return { year, month: f.month || null, ...summarize(items) };
+      return { year, quarter: f.quarter || null, month: f.month || null, date: f.date || null, ...summarize(items) };
     },
 
     // ---- Excel / Word hisobot eksporti ----
@@ -1031,14 +1036,14 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       const filterStatus = (list) => (f.status ? list.filter((x) => x.status === f.status) : list);
 
       const baseItems = await scopedTasks(user, f);
-      const items = filterStatus(baseItems.filter((x) => inPeriod(x, f.year, f.month)))
+      const items = filterStatus(baseItems.filter((x) => inPeriod(x, f.year, f.month, f.quarter, f.date)))
         .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
 
       const [orgsList, usersList] = await Promise.all([repo.listOrgs(), repo.listUsers()]);
       const orgMap = new Map(orgsList.map((o) => [o.id, o.name]));
       const userMap = new Map(usersList.map((u) => [u.id, u.name]));
       const summary = summarize(items);
-      const yearlySummary = f.year && f.month
+      const yearlySummary = f.year && (f.month || f.quarter)
         ? summarize(filterStatus(baseItems.filter((x) => inPeriod(x, f.year, null))))
         : null;
       const docCount = new Set(items.map((x) => x.doc_id)).size;
@@ -1063,49 +1068,49 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       })).sort((a, b) => b.total - a.total || b.pct - a.pct || a.name.localeCompare(b.name));
 
       const MN = ['Yanvar', 'Fevral', 'Mart', 'Aprel', 'May', 'Iyun', 'Iyul', 'Avgust', 'Sentyabr', 'Oktyabr', 'Noyabr', 'Dekabr'];
-      const statYear = f.year || Number(today().slice(0, 4));
+      const QN = ['1-chorak (Yan–Mar)', '2-chorak (Apr–Iyn)', '3-chorak (Iyl–Sen)', '4-chorak (Okt–Dek)'];
+      const statYear = f.year || (f.date ? Number(f.date.slice(0, 4)) : Number(today().slice(0, 4)));
       const monthlyStats = MN.map((label, idx) => ({
         month: idx + 1,
         label: `${statYear}-yil ${label}`,
         ...summarize(filterStatus(baseItems.filter((x) => inPeriod(x, statYear, idx + 1)))),
       }));
+      const quarterlyStats = QN.map((label, idx) => ({
+        quarter: idx + 1,
+        label: `${statYear}-yil ${label}`,
+        ...summarize(filterStatus(baseItems.filter((x) => inPeriod(x, statYear, null, idx + 1)))),
+      }));
 
-      const rows = items.flatMap((t) => {
-        if (!t.assignees.length) {
-          return [{
-            number: t.doc_number,
-            type: t.doc_type,
-            org: orgMap.get(t.org_id) || '—',
-            department: t.department || '—',
-            docTitle: t.doc_title,
-            priorityLabel: PRIORITY_LABELS[t.priority] || t.priority,
-            taskTitle: t.title,
-            assignee: 'Biriktirilmagan',
-            viewedAt: 'Koʻrilmagan',
-            deadline: t.deadline,
-            doneDate: '—',
-            statusLabel: STATUS_LABELS[t.status] || t.status,
-          }];
-        }
-        return t.assignees.map((a) => ({
+      const buildRow = (t, a) => {
+        const orgName = orgMap.get(t.org_id) || '—';
+        const bandText = t.department ? `${orgName} (${t.department})` : orgName;
+        const nvNumber = t.doc_type === 'Nazorat varaqasi' ? t.doc_number : `N/V-${t.id}`;
+        const taskBody = a?.completion_note ? `${t.title}\nIjro: ${a.completion_note}` : t.title;
+        return {
+          createdDate: fmtDmy(t.date),
           number: t.doc_number,
+          nvNumber,
           type: t.doc_type,
-          org: orgMap.get(t.org_id) || '—',
+          org: orgName,
           department: t.department || '—',
+          docClause: bandText,
           docTitle: t.doc_title,
           priorityLabel: PRIORITY_LABELS[t.priority] || t.priority,
-          taskTitle: t.title,
-          assignee: userMap.get(a.user_id) || '—',
-          viewedAt: a.viewed_at ? formatTzDateTime(a.viewed_at, config.tz) : 'Koʻrilmagan',
-          deadline: t.deadline,
-          doneDate: a.done_date || '—',
-          statusLabel: STATUS_LABELS[a.status] || a.status,
-        }));
-      });
+          taskTitle: taskBody,
+          assignee: a ? (userMap.get(a.user_id) || '—') : 'Biriktirilmagan',
+          viewedAt: a?.viewed_at ? formatTzDateTime(a.viewed_at, config.tz) : 'Koʻrilmagan',
+          deadline: fmtDmy(t.deadline),
+          doneDate: a?.done_date ? fmtDmy(a.done_date) : '—',
+          statusLabel: STATUS_LABELS[a ? a.status : t.status] || (a ? a.status : t.status),
+        };
+      };
+      const rows = items.flatMap((t) => (t.assignees.length ? t.assignees.map((a) => buildRow(t, a)) : [buildRow(t, null)]));
 
-      const periodLabel = f.year
-        ? (f.month ? `${f.year}-yil ${MN[f.month - 1]}` : `${f.year}-yil`)
-        : 'Barcha davr';
+      const periodLabel = f.date
+        ? `${fmtDmy(f.date)} (Kunlik)`
+        : f.year
+          ? (f.quarter ? `${f.year}-yil ${QN[f.quarter - 1]}` : (f.month ? `${f.year}-yil ${MN[f.month - 1]}` : `${f.year}-yil (Yillik)`))
+          : 'Barcha davr';
       const filterParts = [];
       if (f.status) filterParts.push(`Holat: ${STATUS_LABELS[f.status] || f.status}`);
       if (f.user_id) filterParts.push(`Xodim: ${userMap.get(f.user_id) || f.user_id}`);
@@ -1113,9 +1118,11 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       if (f.q) filterParts.push(`Qidiruv: "${f.q}"`);
       const filterNote = filterParts.join(', ');
       const stamp = today();
+      const asOfDate = fmtDmy(f.date || stamp);
       const generatedAt = formatTzDateTime(nowIso(), config.tz);
       const reportData = {
-        title: 'Hujjat aylanish tizimi — Ijro nazorati hisoboti',
+        title: 'Oʻzbekiston Respublikasi Ichki ishlar vazirligida nazoratga olinib ijrosi taʼminlanishi lozim boʻlgan topshiriqlar toʻgʻrisida MAʼLUMOT',
+        asOfDate,
         periodLabel,
         generatedAt,
         filterNote,
@@ -1125,6 +1132,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
         rows,
         orgStats,
         userStats,
+        quarterlyStats,
         monthlyStats,
       };
 

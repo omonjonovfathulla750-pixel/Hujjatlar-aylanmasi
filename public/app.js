@@ -8,6 +8,10 @@ const applyPrefs=()=>{
   if(ac&&typeof document!=='undefined'&&document.documentElement?.style?.setProperty)document.documentElement.style.setProperty('--pri',ac);
 };
 applyPrefs();
+if(typeof window!=='undefined'&&window.Telegram?.WebApp){
+  const tg=window.Telegram.WebApp;
+  tg.ready?.();tg.expand?.();tg.setHeaderColor?.('#1b1511');tg.setBackgroundColor?.('#0b0908');
+}
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),pad=n=>String(n).padStart(2,'0');
 const iso=d=>d.toISOString().slice(0,10),days=(a,b)=>Math.round((new Date(b)-new Date(a))/864e5),addD=(s,n)=>{const d=new Date(s);d.setUTCDate(d.getUTCDate()+n);return iso(d)};
 let today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Tashkent'});
@@ -18,7 +22,7 @@ const MN=['Yanvar','Fevral','Mart','Aprel','May','Iyun','Iyul','Avgust','Sentyab
 const ST={ok:'Vaqtida bajarildi',late:'Muddatdan oshdi',prog:'Jarayonda',new:'Biriktirilmagan'},ORDER=['late','prog','new','ok'],ROLE_UZ={admin:'Admin',operator:'Operator',viewer:'Kuzatuvchi',user:'Xodim'};
 const PR_UZ={urgent:'Shoshilinch',high:'Yuqori',normal:'Oddiy',low:'Past'};
 const EVT_ICON={created:'📄',assigned:'👤',delegated:'🔀',viewed:'👁',viewed_assignee:'👁',completed:'✅',completed_late:'⚠️',signed:'✍️',transferred:'📤',received:'📥',file_uploaded:'📎',response_file:'📤',unassigned:'✖️',task_deleted:'🗑'};
-let S={me:null,orgs:[],users:[],docs:[],integrations:[],archive:[],tgLink:null,T:[],page:'dash',doc:null,year:+today.slice(0,4),month:+today.slice(5,7)-1,calYear:+today.slice(0,4),calMonth:+today.slice(5,7)-1,day:today,f:{q:'',st:'all',org:'all',uid:'all',ty:'all'},unread:0,notifications:[]};
+let S={me:null,orgs:[],users:[],docs:[],integrations:[],archive:[],tgLink:null,T:[],page:'dash',doc:null,periodMode:'month',year:+today.slice(0,4),quarter:Math.ceil(+today.slice(5,7)/3),month:+today.slice(5,7)-1,calYear:+today.slice(0,4),calMonth:+today.slice(5,7)-1,day:today,f:{q:'',st:'all',org:'all',uid:'all',ty:'all'},unread:0,notifications:[]};
 let lastLoadAt=0,loadInFlight=null,lastDataSig='',renderedPage='dash',mutSeq=0,kpiSt=false,dirtyForm=false;
 
 // ---- Token / API ----
@@ -159,6 +163,7 @@ async function load(opts={}){
     if(d.today)today=d.today;
     if(isFirst&&d.today){
       S.year=+d.today.slice(0,4);S.month=+d.today.slice(5,7)-1;
+      S.quarter=Math.ceil(+d.today.slice(5,7)/3);
       S.calYear=S.year;S.calMonth=S.month;S.day=d.today;
     }
     Object.assign(S,d);
@@ -225,14 +230,38 @@ async function openDoc(id,force=false){
 
 // ---- Render yordamchilari ----
 const scope=()=>seeAll()?S.T:S.T.filter(t=>t.assignees.some(a=>a.user_id===S.me.id));
-const inP=(t,m=S.month)=>t.date.startsWith(S.year+'-')&&(m<0||+t.date.slice(5,7)===m+1);
+const inP=(t,m=undefined)=>{
+  if(m!==undefined)return t.date.startsWith(S.year+'-')&&(m<0||+t.date.slice(5,7)===m+1);
+  if(S.periodMode==='day')return t.date===(S.day||today);
+  if(S.periodMode==='quarter')return t.date.startsWith(S.year+'-')&&Math.ceil(+t.date.slice(5,7)/3)===S.quarter;
+  if(S.periodMode==='year')return t.date.startsWith(S.year+'-');
+  return t.date.startsWith(S.year+'-')&&(S.month<0||+t.date.slice(5,7)===S.month+1);
+};
 function sum(l){const c={ok:0,late:0,prog:0,new:0};l.forEach(t=>c[t.st]++);const ds=l.flatMap(t=>(t.empA?[t.empA]:t.assignees).filter(a=>a.done_date).map(a=>days(t.date,a.done_date)));const tot=l.length;return{...c,total:tot,avg:ds.length?ds.reduce((x,y)=>x+y,0)/ds.length:0,pct:tot?Math.round(c.ok/tot*100):0,latePct:tot?Math.round(c.late/tot*100):0,progPct:tot?Math.round((c.prog+c.new)/tot*100):0}}
 const badge=k=>`<span class="bd ${k}">${ST[k]}</span>`;
 const opts=(a,v)=>a.map(([k,l])=>`<option value="${k}"${String(k)===String(v)?' selected':''}>${l}</option>`).join('');
 const sel=(f,a,v)=>`<select class="chip" data-f="${f}">${opts(a,v)}</select>`;
 const CY=+today.slice(0,4),years=[CY-1,CY,CY+1].map(y=>[y,y+'-yil']);
-const period=()=>`<div class="chips">${sel('year',years,S.year)}${sel('month',[[-1,'Butun yil'],...MN.map((n,i)=>[i,n])],S.month)}</div>`;
-const exportBtns=()=>`<div class="exp-grp"><button class="btn sm ok" data-a="exp-xlsx" title="Excel jadval ko'rinishida yuklash">📊 Excel (.xlsx)</button><button class="btn sm info" data-a="exp-docx" title="Word hujjat ko'rinishida yuklash">📝 Word (.docx)</button></div>`;
+const PMODE_OPTS=[['year','Yillik'],['quarter','Choraklik'],['month','Oylik'],['day','Kunlik']];
+const Q_OPTS=[[1,'1-chorak (Yan–Mar)'],[2,'2-chorak (Apr–Iyn)'],[3,'3-chorak (Iyl–Sen)'],[4,'4-chorak (Okt–Dek)']];
+const periodLabelUz=()=>S.periodMode==='day'?`${fmt(S.day||today)} (Kunlik)`:S.periodMode==='quarter'?`${S.year}-yil · ${S.quarter}-chorak`:S.periodMode==='year'?`${S.year}-yil (Yillik)`:`${S.year}-yil${S.month<0?' · Butun yil':' · '+MN[S.month]}`;
+const periodControls=()=>{
+  let ctrl=sel('pmode',PMODE_OPTS,S.periodMode);
+  if(S.periodMode==='day')return ctrl+`<input type="date" class="chip" data-f="fday" value="${esc(S.day||today)}">`;
+  ctrl+=sel('year',years,S.year);
+  if(S.periodMode==='quarter')ctrl+=sel('quarter',Q_OPTS,S.quarter);
+  else if(S.periodMode==='month')ctrl+=sel('month',[[-1,'Butun yil'],...MN.map((n,i)=>[i,n])],S.month);
+  return ctrl;
+};
+const exportBtns=()=>`<button class="btn sm ok" data-a="open-report" title="Hisobotni Excel yoki Word formatida yuklab olish">📊 Hisobot</button>`;
+function showExportModal(){
+  const m=$('#global-modal');if(!m)return;
+  const empTxt=S.f.uid!=='all'?user(+S.f.uid).name:'Barcha xodimlar';
+  const orgTxt=S.f.org!=='all'?org(+S.f.org).name:'Barcha tashkilotlar';
+  const stTxt=S.f.st!=='all'?(ST[S.f.st]||S.f.st):'Barcha holatlar';
+  const scopeTxt=(S.page==='doc'&&S.doc)?`Tanlangan hujjat № ${esc((S.docs.find(x=>x.id===S.doc)||{}).number||S.doc)}`:`${esc(periodLabelUz())} · ${esc(empTxt)} · ${esc(orgTxt)} · ${esc(stTxt)}`;
+  m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:540px"><div class="bar"><h3 style="margin:0;flex:1">📊 Hisobot yuklab olish</h3><button class="mini" data-a="close-gmodal">✕</button></div><p class="mut" style="margin:0 0 8px">Tanlangan filtrlar: <b>${scopeTxt}</b></p><p class="mut" style="margin:0 0 12px;font-size:12px">Yuklab olish usulini tanlang:</p><div class="exp-grid"><button type="button" class="exp-opt" data-a="exp-xlsx"><b>📊 Excel jadval (.xlsx)</b><small>Albom formati, zaytun sarlavhali nazorat jadvali + choraklik/oylik statistika</small></button><button type="button" class="exp-opt" data-a="exp-docx"><b>📝 Word hujjat (.docx)</b><small>Albom formatidagi rasmiy MAʼLUMOT va nazorat jadvali</small></button></div><div class="modal-actions"><button class="btn gh" data-a="close-gmodal">Yopish</button></div></div></div>`;
+}
 const stOpts=[['all','Barcha holatlar'],...ORDER.map(k=>[k,ST[k]])];
 const tyOpts=[['all','Barcha turlar'],...['Nazorat varaqasi','Xat','Buyruq','Farmoyish'].map(x=>[x,x])];
 const q_=()=>S.f.q.toLowerCase();
@@ -252,7 +281,7 @@ function filteredTasks({usePeriod=true,useStatus=true,useEmp=true,useOrg=true,us
 }
 function filterBar({showPeriod=true,showEmp=true,showOrg=true,showStatus=true,showType=false}={}){
   return`<div class="fbar">
-    ${showPeriod?sel('year',years,S.year)+sel('month',[[-1,'Butun yil'],...MN.map((n,i)=>[i,n])],S.month):''}
+    ${showPeriod?periodControls():''}
     ${seeAll()&&showEmp?sel('fuid',[['all','Barcha xodimlar'],...execUsers().map(u=>[u.id,esc(u.name)])],S.f.uid):''}
     ${seeAll()&&showOrg?sel('forg',[['all','Barcha tashkilotlar'],...S.orgs.map(o=>[o.id,esc(o.name)])],S.f.org):''}
     ${showStatus?sel('fst',stOpts,S.f.st):''}
@@ -292,7 +321,7 @@ function dash(){
   empSection=`<div class="pn"><div class="bar"><h3 style="margin:0;flex:1">👥 Xodimlar boʻyicha ijro statistikasi</h3><span class="mut" style="font-size:12px">Xodim ustiga bosing — alohida filtrlanadi</span></div><div class="sc"><table><thead><tr><th>Xodim</th><th>Jami</th><th>Vaqtida</th><th>Jarayonda</th><th>Kechikkan</th><th>Oʻrtacha kun</th><th>Samaradorlik</th></tr></thead><tbody>${empRows.map(({u,us})=>`<tr class="rw" data-a="pick-emp" data-uid="${u.id}" ${String(S.f.uid)===String(u.id)?'style="background:color-mix(in srgb,var(--pri) 14%,transparent)"':''}><td><b>${esc(u.name)}</b><small>${esc(org(u.org_id).name)}${u.pos?' · '+esc(u.pos):''}</small></td><td><b>${us.total}</b></td><td><i class="ok">${us.ok}</i></td><td><i class="prog">${us.prog}</i></td><td><i class="late">${us.late}</i></td><td>${us.avg.toFixed(1)}</td><td><span class="mini-bar"><i style="width:${us.pct}%"></i></span><b>${us.pct}%</b></td></tr>`).join('')||'<tr><td colspan="7" class="mut">Tanlangan davr uchun biriktirilgan topshiriqlar yoʻq</td></tr>'}</tbody></table></div></div>`;
  }
  const panelLabel=S.me.role==='admin'?'Administrator paneli':S.me.role==='operator'?'Operator paneli':S.me.role==='viewer'?'Kuzatuvchi paneli':'Xodim paneli';
- return`<div class="bar"><div style="flex:1"><h2>Salom, ${esc(short(S.me.name))} 👋</h2><span class="mut">${panelLabel} · ${S.year}-yil${S.month<0?'':' · '+MN[S.month]} · hujjat aylanish ko\u02bbrsatkichlari</span></div>${exportBtns()}</div>
+ return`<div class="bar"><div style="flex:1"><h2>Salom, ${esc(short(S.me.name))} 👋</h2><span class="mut">${panelLabel} · ${esc(periodLabelUz())} · hujjat aylanish ko\u02bbrsatkichlari</span></div>${exportBtns()}</div>
 ${filterBar({showPeriod:true,showEmp:true,showOrg:true,showStatus:true,showType:true})}
 ${empBanner}
 <div class="k4">${card('Jami topshiriqlar',s.total,'all',`yil bo\u02bbyicha ${y.total} ta`)}${card('Vaqtida bajarildi',s.ok,'ok',s.pct+'% bajarildi')}${card('Muddatdan oshdi',s.late,'late',s.latePct+'% muddati o\u02bbtgan')}${card('Jarayonda',s.prog+s.new,'prog',`${s.progPct}% · ${s.new} ta biriktirilmagan`)}</div>
@@ -332,7 +361,7 @@ const taskCard=t=>{const st=tst(t),free=S.users.filter(u=>u.role==='user'&&u.act
  ${isOwn&&!a.viewed_at?`<button class="mini" data-a="mark-viewed" data-aid="${a.id}">👁 Ko\u02bbrdim</button>`:''}
  ${isA()?`<button class="mini" data-a="del-assignee" data-id="${a.id}" title="Xodimdan vazifani bekor qilish" style="color:var(--late)">✕ Bekor qilish</button>`:''}
  </div></div>
- ${((a.files&&a.files.length)||isOwn)?`<div class="resp-files">${(a.files&&a.files.length)?`<div class="resp-chips">${a.files.map(respItemHtml).join('')}</div>`:''}${isOwn?`<div class="resp-box"><div class="resp-box-title">${a.done_date?'➕ Qoʻshimcha javob fayli yuborish':'📤 Topshiriqqa javob yuborish (Fayl + Majburiy iqtibos)'}</div><textarea id="rn${a.id}" class="resp-note" rows="2" placeholder="Majburiy iqtibos / ijro tavsifi: bajarilgan ish haqida aniq maʼlumot yozing..."></textarea><div class="resp-row">${filePickHtml('rf'+a.id,false)}<button class="btn sm" data-a="up-resp" data-aid="${a.id}">📤 Javob yuborish</button></div></div>`:''}</div>`:''}
+ ${((a.files&&a.files.length)||isOwn)?`<div class="resp-files">${(a.files&&a.files.length)?`<div class="resp-chips">${a.files.map(respItemHtml).join('')}</div>`:''}${isOwn?`<div class="resp-box"><div class="resp-box-title">${a.done_date?'➕ Qoʻshimcha javob fayli yuborish':'📤 Topshiriqqa javob yuborish (Fayl + Majburiy iqtibos)'}</div><textarea id="rn${a.id}" class="resp-note" rows="2" placeholder="Javob tavsifi (majburiy): bajarilgan ish haqida aniq iqtibos / maʼlumot yozing..."></textarea><div class="resp-row">${filePickHtml('rf'+a.id,false)}<button class="btn sm" data-a="up-resp" data-aid="${a.id}">📤 Javob yuborish</button></div></div>`:''}</div>`:''}
  </div>`}).join('')||'<p class="mut">Hali biriktirilmagan</p>'}${admin()&&free.length?`<div class="bar" style="margin-top:12px"><select id="as${t.id}" class="chip">${opts(free.map(u=>[u.id,esc(u.name)]),0)}</select><button class="btn" data-a="assign" data-id="${t.id}">Biriktirish</button></div>`:''}</div>`};
 
 // ---- Hujjat ko'rinishi (fayllar va topshiriqlar) ----
@@ -605,7 +634,7 @@ document.addEventListener('click',async ev=>{
     else if(a==='emp-dash'){dirtyForm=false;S.f.uid=String(id);S.page='dash';}
     else if(a==='doc'){dirtyForm=false;await openDoc(id);return}
     else if(a==='day')S.day=t.dataset.d;
-    else if(a==='mon')S.month=+t.dataset.m;
+    else if(a==='mon'){S.periodMode='month';S.month=+t.dataset.m;}
     else if(a==='cm'){let m=S.calMonth+ +v,y=S.calYear;if(m<0){m=11;y--}if(m>11){m=0;y++}S.calMonth=m;S.calYear=y;S.day=`${y}-${pad(m+1)}-01`}
     else if(a==='assign'){
       const df=$('#df-files')?.files,note=($('#df-note')?.value||'').trim()||null;
@@ -727,15 +756,21 @@ document.addEventListener('click',async ev=>{
     else if(a==='open-tab'){if(previewUrl&&typeof open==='function')open(previewUrl,'_blank');return;}
     else if(a==='dl-file'){await downloadFile(`attachments/${id}/download`,t.dataset.name||'fayl');return;}
     else if(a==='del-file'){if(typeof confirm!=='function'||confirm('Fayl o\u02bbchirilsinmi?')){mutSeq+=1;lastDataSig='';await api('DELETE',`attachments/${id}`);mutSeq+=1;await openDoc(S.doc,true);load({silent:true,force:true});}return;}
+    else if(a==='open-report'){showExportModal();return;}
     else if(a==='exp-xlsx'||a==='exp-docx'){
+      const gm=$('#global-modal');if(gm)gm.innerHTML='';
       const ext=a==='exp-xlsx'?'xlsx':'docx';
       const qp=[];
       if(S.page==='doc'&&S.doc){
         qp.push('doc_id='+S.doc);
       }else{
         if(S.page!=='docs'){
-          if(S.year)qp.push('year='+S.year);
-          if(S.month>=0)qp.push('month='+(S.month+1));
+          if(S.periodMode==='day'&&S.day)qp.push('date='+encodeURIComponent(S.day));
+          else{
+            if(S.year)qp.push('year='+S.year);
+            if(S.periodMode==='quarter'&&S.quarter)qp.push('quarter='+S.quarter);
+            else if(S.periodMode==='month'&&S.month>=0)qp.push('month='+(S.month+1));
+          }
         }
         if(S.f.st&&S.f.st!=='all')qp.push('status='+encodeURIComponent(S.f.st));
         if(S.f.org&&S.f.org!=='all')qp.push('org_id='+encodeURIComponent(S.f.org));
@@ -862,7 +897,7 @@ document.addEventListener('change',ev=>{const t=ev.target;
  const f=t?.dataset?.f;
  if(!f){if(t&&t.id!=='q'&&/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName))dirtyForm=true;return;}
  if(f==='sms-prov'){dirtyForm=true;const u=$('#sms-url');if(u&&(!u.value||Object.values(SMS_PRESETS).includes(u.value)))u.value=SMS_PRESETS[t.value]||'';return;}
- if(f==='fst'){S.f.st=t.value;kpiSt=false;}else if(f==='forg')S.f.org=t.value;else if(f==='fuid')S.f.uid=t.value;else if(f==='fty')S.f.ty=t.value;else if(f==='cyear'){S.calYear=+t.value;S.day=`${S.calYear}-${pad(Math.max(S.calMonth,0)+1)}-01`}else if(f==='cmonth'){S.calMonth=+t.value;S.day=`${S.calYear}-${pad(Math.max(S.calMonth,0)+1)}-01`}else{S[f]=+t.value;}render()});
+ if(f==='fst'){S.f.st=t.value;kpiSt=false;}else if(f==='forg')S.f.org=t.value;else if(f==='fuid')S.f.uid=t.value;else if(f==='fty')S.f.ty=t.value;else if(f==='pmode'){S.periodMode=t.value;if(S.periodMode==='day'&&!S.day)S.day=today;}else if(f==='fday'){S.day=t.value||today;S.periodMode='day';}else if(f==='quarter'){S.quarter=+t.value;S.periodMode='quarter';}else if(f==='month'){S.month=+t.value;S.periodMode='month';}else if(f==='cyear'){S.calYear=+t.value;S.day=`${S.calYear}-${pad(Math.max(S.calMonth,0)+1)}-01`}else if(f==='cmonth'){S.calMonth=+t.value;S.day=`${S.calYear}-${pad(Math.max(S.calMonth,0)+1)}-01`}else{S[f]=+t.value;}render()});
 document.addEventListener('input',ev=>{const t=ev.target;if(t?.id!=='q'){if(t&&!t.dataset?.f&&/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName))dirtyForm=true;return;}S.f.q=t.value;const dt=$('#dt');if(!dt)return;if(S.page==='docs')dt.innerHTML=docsTbl();else if(S.page==='tasks')dt.innerHTML=tasksTbl();else if(S.page==='archive')dt.innerHTML=archiveTbl();else if(S.page==='dash')dt.innerHTML=taskTable(filteredTasks({usePeriod:true,useStatus:true}).slice(0,20));});
 document.addEventListener('keydown',ev=>{if(ev.target.id==='q'&&ev.key==='Enter'){S.page='docs';render();$('#q')?.focus?.()}});
 
