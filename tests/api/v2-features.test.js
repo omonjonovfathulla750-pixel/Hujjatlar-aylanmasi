@@ -199,12 +199,12 @@ test('Excel (.xlsx) va Word (.docx) eksporti statistika va barcha topshiriqlarni
     const s1Flat = px.sheets[0].rows.map((r) => r.join(' | '));
     assert.ok(s1Flat.some((r) => r.includes('M A ʼ L U M O T')));
     assert.ok(s1Flat.some((r) => r.includes('T/r') && r.includes('Hujjat sanasi') && r.includes('Topshiriqning mazmuni') && r.includes('Ijro uchun masʼul')));
-    assert.ok(s1Flat.some((r) => r.includes('Jami topshiriqlar') && r.includes('2') && r.includes('100%')));
-    assert.ok(s1Flat.some((r) => r.includes('Vaqtida bajarildi') && r.includes('50%')));
     assert.ok(s1Flat.some((r) => r.includes('EXP-1') && r.includes('Vaqtida bajarildi')));
     assert.ok(s1Flat.some((r) => r.includes('EXP-2') && r.includes('Jarayonda')));
     // 2-varaqda statistika, choraklar va tashkilot kesimi
     const s2Flat = px.sheets[1].rows.map((r) => r.join(' | '));
+    assert.ok(s2Flat.some((r) => r.includes('Jami topshiriqlar') && r.includes('2') && r.includes('100%')));
+    assert.ok(s2Flat.some((r) => r.includes('Vaqtida bajarildi') && r.includes('50%')));
     assert.ok(s2Flat.some((r) => r.includes('Samaradorlik (%)') && r.includes('50')));
     assert.ok(s2Flat.some((r) => r.includes('1-chorak')));
 
@@ -219,13 +219,25 @@ test('Excel (.xlsx) va Word (.docx) eksporti statistika va barcha topshiriqlarni
     assert.ok(pd.paragraphs.some((p) => p.includes('M A ʼ L U M O T')));
     assert.ok(pd.paragraphs.some((p) => p.includes('yil holatiga')));
     assert.ok(pd.tables.length >= 2);
-    const statTbl = pd.tables[0].map((r) => r.join(' | '));
-    assert.ok(statTbl.some((r) => r.includes('Jami topshiriqlar') && r.includes('2 ta')));
-    assert.ok(statTbl.some((r) => r.includes('Vaqtida bajarildi') && r.includes('1 ta') && r.includes('50%')));
-    const mainTbl = pd.tables[pd.tables.length - 1].map((r) => r.join(' | '));
+    // 1-sahifada rasmiy 9 ustunli jadval
+    const mainTbl = pd.tables[0].map((r) => r.join(' | '));
     assert.ok(mainTbl[0].includes('T/r') && mainTbl[0].includes('Hujjat sanasi') && mainTbl[0].includes('N/V №') && mainTbl[0].includes('Hujjat bandi'));
+    assert.equal(pd.tables[0][0].length, 9);
     assert.ok(mainTbl.some((r) => r.includes('EXP-1') && r.includes('Vaqtida bajarildi')));
     assert.ok(mainTbl.some((r) => r.includes('EXP-2') && r.includes('Jarayonda')));
+    // 2-sahifada statistika jadvali
+    const statTbl = pd.tables[1].map((r) => r.join(' | '));
+    assert.ok(statTbl.some((r) => r.includes('Jami topshiriqlar') && r.includes('2 ta')));
+    assert.ok(statTbl.some((r) => r.includes('Vaqtida bajarildi') && r.includes('1 ta') && r.includes('50%')));
+
+    // Chiptali yuklab olish (mobil qurilma / Telegram Mini App uchun)
+    const rtk = await t.api('POST', '/reports/ticket', { token: admin, body: { format: 'xlsx', year, month } });
+    assert.equal(rtk.status, 200);
+    assert.ok(rtk.body.ticket && rtk.body.url.includes(rtk.body.ticket));
+    const dlTk = await fetch(`${t.base}${rtk.body.url}`);
+    assert.equal(dlTk.status, 200);
+    assert.match(dlTk.headers.get('content-disposition'), /^attachment;/);
+    assert.equal(Buffer.from(await dlTk.arrayBuffer()).subarray(0, 2).toString(), 'PK');
   } finally { await close(); }
 });
 
@@ -267,7 +279,7 @@ test('choraklik (1-4 chorak), yillik va kunlik hisobot filtrlari (alohida xodim 
 
     const q3Docx = await fetch(`${t.base}/api/v1/reports/export.docx?year=2026&quarter=3`, { headers: { Authorization: `Bearer ${admAug}` } });
     const q3Pd = previewDocx(Buffer.from(await q3Docx.arrayBuffer()));
-    const q3Tbl = q3Pd.tables[q3Pd.tables.length - 1].map((r) => r.join(' | '));
+    const q3Tbl = q3Pd.tables[0].map((r) => r.join(' | '));
     assert.ok(q3Tbl.some((r) => r.includes('Q3-1')));
     assert.ok(!q3Tbl.some((r) => r.includes('Q2-1')));
   } finally { await close(); }
@@ -546,7 +558,8 @@ test('alohida xodim bo‘yicha statistika, topshiriqlar va eksport filtri (user_
     const xlsx = await fetch(`${t.base}/api/v1/reports/export.xlsx?year=${year}&month=${month}&user_id=${u1}`, { headers: { Authorization: `Bearer ${admin}` } });
     const px = previewXlsx(Buffer.from(await xlsx.arrayBuffer()));
     const s1 = px.sheets[0].rows.map((r) => r.join(' | '));
-    assert.ok(s1.some((r) => r.includes('Vaqtida bajarildi') && r.includes('100%')));
+    const s2 = px.sheets[1].rows.map((r) => r.join(' | '));
+    assert.ok(s2.some((r) => r.includes('Vaqtida bajarildi') && r.includes('100%')));
     assert.ok(s1.some((r) => r.includes('FLT-1')));
     assert.ok(!s1.some((r) => r.includes('FLT-2')));
   } finally { await close(); }

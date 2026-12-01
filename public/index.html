@@ -81,6 +81,8 @@ i.ok{color:var(--ok)}i.late{color:var(--late)}i.prog{color:var(--prog)}i{font-st
   .bc{min-width:21px;font-size:10px}
   .bw{height:115px}
   .r2 svg{display:block;margin:0 auto;max-width:170px}
+  .att-item{flex-direction:column;align-items:stretch}
+  .bar{gap:8px}
 }
 
 /* ---- Yangi elementlar uchun qo'shimcha stil ---- */
@@ -119,21 +121,22 @@ i.ok{color:var(--ok)}i.late{color:var(--late)}i.prog{color:var(--prog)}i{font-st
 .pri-normal{color:var(--mut);font-size:11px}
 .pri-low{color:var(--ok);font-size:11px}
 
-.notif-list{display:flex;flex-direction:column;gap:8px}
-.notif-item{background:var(--card);border-radius:12px;padding:12px 14px;display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);transition:.15s}
-.notif-item.clickable{cursor:pointer}
-.notif-item.clickable:hover{border-color:var(--pri);background:color-mix(in srgb,var(--pri) 10%,transparent)}
-.notif-item.unread{border-left:3px solid var(--pri)}
-.notif-item.read{opacity:.85}
-.notif-icon{font-size:18px;flex-shrink:0}
-.notif-body{flex:1}
-.notif-title{font-size:13px;font-weight:600;color:var(--tx);margin-bottom:3px}
-.notif-text{font-size:12px;color:var(--mut);margin-bottom:3px}
-.notif-time{font-size:11px;color:var(--mut);display:flex;gap:10px;align-items:center}
-.notif-go{color:var(--pri);font-weight:700}
+.ios-notif-list{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.ios-notif{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:16px;background:var(--pn);border:1px solid var(--line);box-shadow:0 6px 20px rgba(0,0,0,.12);transition:.18s}
+.ios-notif.clickable{cursor:pointer}
+.ios-notif.clickable:hover{border-color:var(--pri);transform:translateY(-1px);background:color-mix(in srgb,var(--pri) 10%,var(--pn))}
+.ios-notif.unread{border-left:3px solid var(--pri)}
+.ios-notif.read{opacity:.88}
+.ios-notif-ic{width:40px;height:40px;border-radius:12px;background:color-mix(in srgb,var(--pri) 16%,transparent);display:grid;place-items:center;font-size:18px;flex-shrink:0}
+.ios-notif-content{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.ios-notif-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.ios-notif-msg{font-size:14px;font-weight:700;color:var(--tx)}
+.ios-notif-time{font-size:11px;color:var(--mut);white-space:nowrap}
+.ios-notif-sub{font-size:12px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ios-notif-dot{width:8px;height:8px;border-radius:50%;background:var(--pri);flex-shrink:0}
 .badge{background:var(--late);color:#fff;border-radius:10px;padding:1px 5px;font-size:11px;font-weight:700;margin-left:4px}
 
-.modal-wrap{position:fixed;inset:0;background:rgba(0,0,0,.55);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px}
+.modal-wrap{position:fixed;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;z-index:999;padding:14px}
 .modal-box{background:var(--pn);border-radius:18px;padding:22px;width:100%;max-width:520px;max-height:calc(100vh - 32px);max-height:calc(100dvh - 32px);overflow-y:auto;border:1px solid var(--line);box-shadow:0 16px 48px rgba(0,0,0,.28);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
 .modal-box h3{font-size:16px;font-weight:700;margin:0 0 14px;color:var(--tx)}
 .form-gr{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
@@ -205,6 +208,8 @@ i.ok{color:var(--ok)}i.late{color:var(--late)}i.prog{color:var(--prog)}i{font-st
 .exp-opt:hover{border-color:var(--pri);transform:translateY(-2px);background:color-mix(in srgb,var(--pri) 14%,var(--pn))}
 .exp-opt b{font-size:15px}
 .exp-opt small{font-size:12px;color:var(--mut);line-height:1.4}
+.exp-btn{flex-shrink:0;white-space:nowrap}
+.rep-dl-box{margin-top:10px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--ok) 14%,var(--sub2));border:1px solid color-mix(in srgb,var(--ok) 35%,transparent);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}
 @media(max-width:600px){.exp-grid{grid-template-columns:1fr}}
 </style></head>
 <body><div id="app"></div>

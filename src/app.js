@@ -151,7 +151,12 @@ export function createApp({ config, db, logger = createLogger({ level: 'silent' 
     if (method === 'GET' && path === '/openapi.json') return send(res, 200, openapi);
     const vm = /^\/attachments\/view\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path);
     if ((method === 'GET' || method === 'HEAD') && vm) {
-      const r = await svc.serveViewTicket(vm[1]);
+      const r = await svc.serveViewTicket(vm[1], url.searchParams.get('dl') === '1');
+      return send(res, r.status, method === 'HEAD' ? Buffer.alloc(0) : r.body, r.headers, true);
+    }
+    const rm = /^\/reports\/download\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path);
+    if ((method === 'GET' || method === 'HEAD') && rm) {
+      const r = await svc.serveReportTicket(rm[1]);
       return send(res, r.status, method === 'HEAD' ? Buffer.alloc(0) : r.body, r.headers, true);
     }
 

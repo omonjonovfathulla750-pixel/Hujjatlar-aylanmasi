@@ -434,11 +434,13 @@ test('yagona Hisobot tugmasi 2 usulni ochadi; choraklik va kunlik filtrlar ishla
     assert.match(dash, /data-a="open-report"[^>]*>📊 Hisobot/);
     assert.ok(!dash.includes('data-a="exp-xlsx"'));
 
-    // Bosilganda 2 xil yuklab olish usuli (Excel va Word) chiqadi
+    // Bosilganda 2 xil yuklab olish usuli (Excel va Word) chiqadi va chiptali yuklab olish ishlaydi
     await adm.click({ a: 'open-report' });
     const modal = adm.$('#global-modal').innerHTML;
     assert.match(modal, /data-a="exp-xlsx"/);
     assert.match(modal, /data-a="exp-docx"/);
+    await adm.click({ a: 'exp-xlsx' });
+    assert.match(adm.$('#rep-dl-box').innerHTML, /\/api\/v1\/reports\/download\//);
     await adm.click({ a: 'close-gmodal' });
 
     // Davr turi: Choraklik (1-4 chorak) va Kunlik filtrlari

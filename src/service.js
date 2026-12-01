@@ -154,6 +154,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
   const today = () => todayIn(config.tz, now());
   const nowIso = () => now().toISOString();
   const viewTickets = new Map();
+  const reportTickets = new Map();
 
   const requireManager = (u) => { if (!isManager(u)) throw forbidden('Bu amal uchun ruxsat yo\u02bbq'); };
   const requireAdmin = (u) => { if (u.role !== 'admin') throw forbidden('Faqat administrator uchun'); };
@@ -820,12 +821,16 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
     },
 
     async previewAttachment(user, attachmentId) {
-      const att = await repo.attachmentBlobById(attachmentId);
+      const att = await repo.attachmentById(attachmentId);
       if (!att) throw notFound('Fayl topilmadi');
       await loadVisibleDoc(user, att.doc_id);
-      const buf = await resolveAttachmentBuffer(att);
       const ext = fileExt(att.orig_name);
       const base = { id: att.id, orig_name: att.orig_name, mime_type: att.mime_type, size_bytes: att.size_bytes };
+      if (ext !== '.xlsx' && ext !== '.docx' && ext !== '.txt' && ext !== '.csv') {
+        return { ...base, kind: 'binary' };
+      }
+      const blobAtt = await repo.attachmentBlobById(attachmentId);
+      const buf = await resolveAttachmentBuffer(blobAtt);
       if (ext === '.xlsx') {
         const parsed = previewXlsx(buf);
         if (parsed) return { ...base, ...parsed };
@@ -845,11 +850,11 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       const t = now().getTime();
       for (const [k, v] of viewTickets) if (v.expiresAt < t) viewTickets.delete(k);
       const ticket = randomUUID();
-      viewTickets.set(ticket, { attachmentId: att.id, expiresAt: t + 60_000 });
+      viewTickets.set(ticket, { attachmentId: att.id, expiresAt: t + 120_000 });
       return { ticket, orig_name: att.orig_name, mime_type: att.mime_type, size_bytes: att.size_bytes };
     },
 
-    async serveViewTicket(ticket) {
+    async serveViewTicket(ticket, forceDownload = false) {
       const entry = viewTickets.get(ticket);
       if (!entry || entry.expiresAt < now().getTime()) {
         viewTickets.delete(ticket);
@@ -860,7 +865,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       const buf = await resolveAttachmentBuffer(att);
       const rawMime = String(att.mime_type || 'application/octet-stream').toLowerCase();
       const baseMime = rawMime.split(';')[0].trim();
-      const safeInline = SAFE_INLINE_MIMES.has(baseMime);
+      const safeInline = !forceDownload && SAFE_INLINE_MIMES.has(baseMime);
       return new Reply(200, buf, {
         raw: true,
         headers: {
@@ -1154,6 +1159,32 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
           'Content-Disposition': contentDisposition(`hujjat-hisobot-${stamp}.docx`),
         },
       });
+    },
+
+    createReportTicket(user, b) {
+      checkPeriod(b);
+      const format = b.format === 'docx' ? 'docx' : 'xlsx';
+      const t = now().getTime();
+      for (const [k, v] of reportTickets) if (v.expiresAt < t) reportTickets.delete(k);
+      const ticket = randomUUID();
+      const filter = {
+        year: b.year, quarter: b.quarter, month: b.month, date: b.date,
+        org_id: b.org_id, user_id: b.user_id, doc_id: b.doc_id, status: b.status, q: b.q,
+      };
+      reportTickets.set(ticket, { userId: user.id, format, filter, expiresAt: t + 120_000 });
+      const filename = `hujjat-hisobot-${today()}.${format}`;
+      return { ticket, filename, url: `/api/v1/reports/download/${ticket}` };
+    },
+
+    async serveReportTicket(ticket) {
+      const entry = reportTickets.get(ticket);
+      if (!entry || entry.expiresAt < now().getTime()) {
+        reportTickets.delete(ticket);
+        throw notFound('Hisobot yuklash havolasi eskirgan, qaytadan urinib ko\u02bbring');
+      }
+      const user = await repo.userById(entry.userId);
+      if (!user || !user.active) throw unauthorized('Foydalanuvchi faol emas');
+      return this.exportReport(user, entry.filter, entry.format);
     },
 
     // ---- foydalanuvchi boshqaruvi ----

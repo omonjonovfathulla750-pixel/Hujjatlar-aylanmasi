@@ -2,7 +2,10 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const TG_API = 'https://api.telegram.org';
-const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 45_000;
+const CACHE_TTL_MS = 10 * 60_000;
+const CACHE_MAX_ITEMS = 12;
+const CACHE_MAX_BYTES = 25 * 1024 * 1024;
 
 export function createTelegramService({ config, logger, fetchImpl = fetch }) {
   const botToken = config.botToken || '';
@@ -11,6 +14,37 @@ export function createTelegramService({ config, logger, fetchImpl = fetch }) {
   const linkSecret = config.jwtSecret || botToken || 'tg-link-fallback';
 
   let cachedBot = null;
+  const fileCache = new Map();
+  let cachedBytes = 0;
+
+  function cachePut(fileId, buf) {
+    if (!fileId || !Buffer.isBuffer(buf) || buf.length > 10 * 1024 * 1024) return;
+    if (fileCache.has(fileId)) {
+      cachedBytes -= fileCache.get(fileId).buf.length;
+      fileCache.delete(fileId);
+    }
+    while (fileCache.size >= CACHE_MAX_ITEMS || (cachedBytes + buf.length > CACHE_MAX_BYTES && fileCache.size > 0)) {
+      const oldestKey = fileCache.keys().next().value;
+      cachedBytes -= fileCache.get(oldestKey).buf.length;
+      fileCache.delete(oldestKey);
+    }
+    fileCache.set(fileId, { buf, ts: Date.now() });
+    cachedBytes += buf.length;
+  }
+
+  function cacheGet(fileId) {
+    const entry = fileCache.get(fileId);
+    if (!entry) return null;
+    if (Date.now() - entry.ts > CACHE_TTL_MS) {
+      cachedBytes -= entry.buf.length;
+      fileCache.delete(fileId);
+      return null;
+    }
+    // LRU yangilash
+    fileCache.delete(fileId);
+    fileCache.set(fileId, entry);
+    return entry.buf;
+  }
 
   const hasBot = () => Boolean(botToken);
   const hasArchive = () => Boolean(botToken && archiveChatId);
@@ -155,17 +189,23 @@ export function createTelegramService({ config, logger, fetchImpl = fetch }) {
     if (caption) form.set('caption', String(caption).slice(0, 1024));
     form.set('document', new Blob([buffer], { type: mimeType || 'application/octet-stream' }), filename || 'fayl');
     const msg = await callApi('sendDocument', { form });
-    return extractTelegramFileMeta(msg, filename, mimeType, buffer.length);
+    const meta = extractTelegramFileMeta(msg, filename, mimeType, buffer.length);
+    cachePut(meta.file_id, buffer);
+    return meta;
   }
 
   async function downloadFileBytes(fileId) {
     if (!botToken) throw new Error('BOT_TOKEN sozlanmagan');
+    const cached = cacheGet(fileId);
+    if (cached) return cached;
     const info = await callApi('getFile', { json: { file_id: fileId } });
     if (!info?.file_path) throw new Error('Telegram getFile file_path qaytarmadi');
     const fileUrl = `${TG_API}/file/bot${botToken}/${info.file_path}`;
     const res = await fetchImpl(fileUrl, { signal: AbortSignal.timeout(TIMEOUT_MS) });
     if (!res.ok) throw new Error(`Telegram fayl yuklab olish xatosi: HTTP ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
+    const buf = Buffer.from(await res.arrayBuffer());
+    cachePut(fileId, buf);
+    return buf;
   }
 
   async function sendMessage({ chatId, text, replyMarkup = null }) {

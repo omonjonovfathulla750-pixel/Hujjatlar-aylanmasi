@@ -1,4 +1,4 @@
-﻿// Barcha API endpointlari bir joyda. Sxemalar validatsiya va OpenAPI hujjati uchun ishlatiladi.
+// Barcha API endpointlari bir joyda. Sxemalar validatsiya va OpenAPI hujjati uchun ishlatiladi.
 import { Reply } from './errors.js';
 
 export const DOC_TYPES = ['Nazorat varaqasi', 'Xat', 'Buyruq', 'Farmoyish'];
@@ -113,6 +113,18 @@ const schemas = {
     doc_id: id,
     q: { type: 'string', maxLength: 100 },
   }),
+  reportTicketBody: obj({
+    format: { type: 'string', enum: ['xlsx', 'docx'] },
+    status: { type: 'string', enum: TASK_STATUSES },
+    year: { type: 'integer', minimum: 2000, maximum: 2100 },
+    quarter: { type: 'integer', minimum: 1, maximum: 4 },
+    month: { type: 'integer', minimum: 1, maximum: 12 },
+    date: { type: 'string', format: 'date' },
+    org_id: id,
+    user_id: id,
+    doc_id: id,
+    q: { type: 'string', maxLength: 100 },
+  }, ['format']),
   pageQuery: obj({ page, per_page: perPage }),
   integrationBody: obj({
     provider: { type: 'string', maxLength: 50 },
@@ -304,6 +316,11 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
       method: 'GET', path: '/reports/export.docx', tags: ['Hisobotlar'], summary: 'Word (.docx) formatida hisobot yuklab olish',
       query: schemas.exportQuery,
       handler: ({ user, query }) => svc.exportReport(user, query, 'docx'),
+    },
+    {
+      method: 'POST', path: '/reports/ticket', tags: ['Hisobotlar'], summary: 'Mobil va brauzer uchun bir martalik hisobot yuklab olish chiptasi',
+      body: schemas.reportTicketBody,
+      handler: ({ user, body }) => svc.createReportTicket(user, body),
     },
     {
       method: 'GET', path: '/sms', roles: MANAGERS, tags: ['Hisobotlar'], summary: 'SMS navbati',

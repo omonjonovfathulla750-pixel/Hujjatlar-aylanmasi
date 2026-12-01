@@ -1,4 +1,4 @@
-﻿// ===== Ilova =====
+// ===== Ilova =====
 const applyPrefs=()=>{
   if(typeof localStorage==='undefined')return;
   const th=localStorage.getItem('ui_theme');
@@ -40,7 +40,42 @@ const api=async(m,p,b,retry=true,silent=false)=>{let r;try{r=await fetch('/api/v
  if(!r.ok){if(!silent)alert((d.error||'Xatolik')+(d.details?'\n'+d.details.map(x=>(x.path?x.path+': ':'')+x.message).join('\n'):''));return{error:d.error||'Xatolik'}}
  return d};
 
+function triggerDirectDownload(relUrl,filename){
+ const fullUrl=(typeof location!=='undefined'&&location.origin&&location.origin!=='null')?(location.origin+relUrl):relUrl;
+ const tg=typeof window!=='undefined'?window.Telegram?.WebApp:null;
+ if(tg?.downloadFile){
+  try{tg.downloadFile({url:fullUrl,file_name:filename||'fayl'});return fullUrl;}catch(e){}
+ }
+ if(tg?.openLink){
+  try{tg.openLink(fullUrl);return fullUrl;}catch(e){}
+ }
+ if(typeof document!=='undefined'&&document.body){
+  const a=document.createElement('a');
+  a.href=relUrl;a.download=filename||'fayl';a.rel='noopener';
+  document.body.appendChild(a);a.click();a.remove();
+ }
+ return fullUrl;
+}
+
+async function downloadAttachmentTicket(fileId,fallbackName){
+ const tk=await api('POST',`attachments/${fileId}/ticket`);
+ if(tk.error)return;
+ triggerDirectDownload(`/api/v1/attachments/view/${tk.ticket}?dl=1`,tk.orig_name||fallbackName||'fayl');
+}
+
+async function downloadReportWithTicket(ext,qpObj){
+ const box=$('#rep-dl-box');
+ if(box)box.innerHTML='<span class="mut">Hisobot tayyorlanmoqda...</span>';
+ const r=await api('POST','reports/ticket',{format:ext,...qpObj});
+ if(r.error){if(box)box.innerHTML='';return;}
+ const fullUrl=triggerDirectDownload(r.url,r.filename);
+ if(box)box.innerHTML=`<div class="rep-dl-box"><span>✅ Yuklab olish tayyor: <b>${esc(r.filename)}</b></span><a class="btn sm ok" href="${esc(r.url)}" target="_blank" rel="noopener">⬇ Faylni saqlash</a></div>`;
+ return fullUrl;
+}
+
 async function downloadFile(urlPath,fallbackName,retry=true){
+ const am=/^attachments\/(\d+)\/download$/.exec(urlPath);
+ if(am)return downloadAttachmentTicket(+am[1],fallbackName);
  let r;try{r=await fetch('/api/v1/'+urlPath,{headers:{Authorization:'Bearer '+tok()}})}catch(e){alert('Server bilan aloqa yo\u02bbq');return}
  if(r.status===401&&retry&&await refreshTok())return downloadFile(urlPath,fallbackName,false);
  if(!r.ok){let d={};try{d=await r.json()}catch(e){}alert(d.error||'Yuklab olishda xatolik');return}
@@ -52,7 +87,7 @@ async function downloadFile(urlPath,fallbackName,retry=true){
  if(typeof URL!=='undefined'&&URL.createObjectURL){
   const u=URL.createObjectURL(blob),a=document.createElement('a');
   a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();
-  setTimeout(()=>URL.revokeObjectURL(u),1000);
+  setTimeout(()=>URL.revokeObjectURL(u),10000);
  }
 }
 
@@ -63,6 +98,21 @@ function pvTableHtml(rows){
 async function previewFile(fileId,fallbackName,mimeHint){
  const m=$('#global-modal');
  if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:860px"><div class="bar"><h3 style="margin:0;flex:1">📄 ${esc(fallbackName||'Fayl')}</h3><button class="mini" data-a="close-gmodal">✕</button></div><p class="loading">Fayl yuklanmoqda...</p></div></div>`;
+ const hintName=(fallbackName||'').toLowerCase(),hintMime=(mimeHint||'').toLowerCase();
+ const fastDirect=hintMime.includes('pdf')||hintName.endsWith('.pdf')||(hintMime.startsWith('image/')&&!hintMime.includes('svg'))||/\.(png|jpe?g|webp)$/i.test(hintName);
+ if(fastDirect){
+  const tk=await api('POST',`attachments/${fileId}/ticket`);
+  if(tk.error){if(m)m.innerHTML='';return;}
+  const name=tk.orig_name||fallbackName||'fayl';
+  const mime=(tk.mime_type||hintMime||'').toLowerCase();
+  previewUrl=`/api/v1/attachments/view/${tk.ticket}`;
+  const isPdf=mime.includes('pdf')||name.toLowerCase().endsWith('.pdf');
+  const body=isPdf
+   ?`<iframe src="${previewUrl}" style="width:100%;height:65vh;border:0;border-radius:12px;background:#fff"></iframe><p class="mut" style="font-size:11px;margin:8px 0 0">Mobil qurilmada PDF koʻrinmasa, «↗ Ochish» yoki «⬇ Yuklab olish» tugmasini bosing.</p>`
+   :`<img src="${previewUrl}" style="max-width:100%;max-height:70vh;border-radius:12px;display:block;margin:0 auto">`;
+  if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:860px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0;flex:1">📄 ${esc(name)}</h3><a class="btn gh sm" href="${previewUrl}" target="_blank" rel="noopener">↗ Ochish</a><button class="btn sm" data-a="dl-file" data-id="${fileId}" data-name="${esc(name)}">⬇ Yuklab olish</button><button class="mini" data-a="close-gmodal">✕</button></div>${body}</div></div>`;
+  return;
+ }
  const pv=await api('GET',`attachments/${fileId}/preview`);
  if(pv.error){if(m)m.innerHTML='';return;}
  const name=pv.orig_name||fallbackName||'fayl';
@@ -81,9 +131,9 @@ async function previewFile(fileId,fallbackName,mimeHint){
    const tk=await api('POST',`attachments/${fileId}/ticket`);
    if(tk.error){if(m)m.innerHTML='';return;}
    previewUrl=`/api/v1/attachments/view/${tk.ticket}`;
-   const tabBtn=`<button class="btn gh sm" data-a="open-tab">↗ Alohida oynada ochish</button>`;
+   const tabBtn=`<a class="btn gh sm" href="${previewUrl}" target="_blank" rel="noopener">↗ Ochish</a>`;
    if(mime.includes('pdf')){
-    body=`<iframe src="${previewUrl}" style="width:100%;height:70vh;border:0;border-radius:12px;background:#fff"></iframe>`;
+    body=`<iframe src="${previewUrl}" style="width:100%;height:65vh;border:0;border-radius:12px;background:#fff"></iframe>`;
    }else{
     body=`<img src="${previewUrl}" style="max-width:100%;max-height:70vh;border-radius:12px;display:block;margin:0 auto">`;
    }
@@ -253,14 +303,14 @@ const periodControls=()=>{
   else if(S.periodMode==='month')ctrl+=sel('month',[[-1,'Butun yil'],...MN.map((n,i)=>[i,n])],S.month);
   return ctrl;
 };
-const exportBtns=()=>`<button class="btn sm ok" data-a="open-report" title="Hisobotni Excel yoki Word formatida yuklab olish">📊 Hisobot</button>`;
+const exportBtns=()=>`<button class="btn sm ok exp-btn" data-a="open-report" title="Hisobotni Excel yoki Word formatida yuklab olish">📊 Hisobot</button>`;
 function showExportModal(){
   const m=$('#global-modal');if(!m)return;
   const empTxt=S.f.uid!=='all'?user(+S.f.uid).name:'Barcha xodimlar';
   const orgTxt=S.f.org!=='all'?org(+S.f.org).name:'Barcha tashkilotlar';
   const stTxt=S.f.st!=='all'?(ST[S.f.st]||S.f.st):'Barcha holatlar';
   const scopeTxt=(S.page==='doc'&&S.doc)?`Tanlangan hujjat № ${esc((S.docs.find(x=>x.id===S.doc)||{}).number||S.doc)}`:`${esc(periodLabelUz())} · ${esc(empTxt)} · ${esc(orgTxt)} · ${esc(stTxt)}`;
-  m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:540px"><div class="bar"><h3 style="margin:0;flex:1">📊 Hisobot yuklab olish</h3><button class="mini" data-a="close-gmodal">✕</button></div><p class="mut" style="margin:0 0 8px">Tanlangan filtrlar: <b>${scopeTxt}</b></p><p class="mut" style="margin:0 0 12px;font-size:12px">Yuklab olish usulini tanlang:</p><div class="exp-grid"><button type="button" class="exp-opt" data-a="exp-xlsx"><b>📊 Excel jadval (.xlsx)</b><small>Albom formati, zaytun sarlavhali nazorat jadvali + choraklik/oylik statistika</small></button><button type="button" class="exp-opt" data-a="exp-docx"><b>📝 Word hujjat (.docx)</b><small>Albom formatidagi rasmiy MAʼLUMOT va nazorat jadvali</small></button></div><div class="modal-actions"><button class="btn gh" data-a="close-gmodal">Yopish</button></div></div></div>`;
+  m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:540px"><div class="bar"><h3 style="margin:0;flex:1">📊 Hisobot yuklab olish</h3><button class="mini" data-a="close-gmodal">✕</button></div><p class="mut" style="margin:0 0 8px">Tanlangan filtrlar: <b>${scopeTxt}</b></p><p class="mut" style="margin:0 0 12px;font-size:12px">Yuklab olish usulini tanlang:</p><div class="exp-grid"><button type="button" class="exp-opt" data-a="exp-xlsx"><b>📊 Excel jadval (.xlsx)</b><small>Albom formati, zaytun sarlavhali nazorat jadvali + choraklik/oylik statistika</small></button><button type="button" class="exp-opt" data-a="exp-docx"><b>📝 Word hujjat (.docx)</b><small>Albom formatidagi rasmiy MAʼLUMOT va nazorat jadvali</small></button></div><div id="rep-dl-box"></div><div class="modal-actions"><button class="btn gh" data-a="close-gmodal">Yopish</button></div></div></div>`;
 }
 const stOpts=[['all','Barcha holatlar'],...ORDER.map(k=>[k,ST[k]])];
 const tyOpts=[['all','Barcha turlar'],...['Nazorat varaqasi','Xat','Buyruq','Farmoyish'].map(x=>[x,x])];
@@ -528,15 +578,29 @@ ${isA()?`<div class="pn"><div class="bar"><h3 style="margin:0;flex:1">📱 SMS p
 
 // ---- Bildirishnomalar ----
 const notifDocId=n=>{if(n.doc_id)return n.doc_id;const m=/№\s*([^\s·,]+)/.exec((n.title||'')+' '+(n.body||''));const d=m&&S.docs.find(x=>x.number===m[1]);return d?d.id:''};
-const notifMsg=n=>{const raw=(n.title||'')+(n.body?' — '+n.body:'');const m=/№\s*([^\s·,]+)/.exec(raw);if(n.type==='new_task'&&m)return`Sizga <b>№ ${esc(m[1])}</b> raqamli nazorat varaqasi biriktirildi`;if(m)return`${esc(n.title)} (<b>№ ${esc(m[1])}</b>)`;return esc(n.title||'Yangi bildirishnoma')};
+const notifTitle=n=>{
+  const t=String(n.title||'Yangi bildirishnoma');
+  const m=/№\s*([^\s·,]+)/.exec(t+' '+(n.body||''));
+  if(n.type==='new_task'&&m)return`№ ${esc(m[1])} · Yangi topshiriq`;
+  if(n.type==='response_file'&&m)return`№ ${esc(m[1])} · Ijro javobi`;
+  if(n.type==='file_uploaded'&&m)return`№ ${esc(m[1])} · Yangi fayl`;
+  if(n.type==='delegated'&&m)return`№ ${esc(m[1])} · Topshiriq uzatildi`;
+  return esc(t);
+};
+const notifSub=n=>{
+  const b=String(n.body||'').trim();
+  if(!b)return'';
+  const parts=b.split(' — ').map(s=>s.trim()).filter(Boolean);
+  if(parts.length>=3)return`${parts[0]} — ${parts.slice(2).join(' — ')}`;
+  return b;
+};
 const notifV=()=>`<div class="bar"><h2>🔔 Bildirishnomalar</h2></div>
-<div class="ios-notif-list">${Array.isArray(S.notifications)&&S.notifications.length?S.notifications.map(n=>{const did=notifDocId(n);return`
+<div class="ios-notif-list">${Array.isArray(S.notifications)&&S.notifications.length?S.notifications.map(n=>{const did=notifDocId(n);const sub=notifSub(n);return`
 <div class="ios-notif ${n._justRead?'unread':'read'}${did?' clickable':''}" ${did?`data-a="open-notif" data-doc="${did}"`:''}>
   <div class="ios-notif-ic">${n.type==='new_task'?'📋':n.type==='delegated'?'🔀':n.type==='response_file'?'📤':n.type==='file_uploaded'?'📎':'🔔'}</div>
   <div class="ios-notif-content">
-    <div class="ios-notif-top"><span class="ios-notif-app">HUJJAT AYLANISHI</span><span class="ios-notif-time">${fmt(n.created_at)}</span></div>
-    <div class="ios-notif-msg">${notifMsg(n)}</div>
-    ${n.body?`<div class="ios-notif-sub">${esc(n.body)}</div>`:''}
+    <div class="ios-notif-top"><span class="ios-notif-msg">${notifTitle(n)}</span><span class="ios-notif-time">${fmt(n.created_at)}</span></div>
+    ${sub?`<div class="ios-notif-sub">${esc(sub)}</div>`:''}
   </div>
   ${n._justRead?'<span class="ios-notif-dot"></span>':''}
 </div>`}).join(''):'<p class="mut empty">Bildirishnomalar yo\u02bbq</p>'}
@@ -758,26 +822,25 @@ document.addEventListener('click',async ev=>{
     else if(a==='del-file'){if(typeof confirm!=='function'||confirm('Fayl o\u02bbchirilsinmi?')){mutSeq+=1;lastDataSig='';await api('DELETE',`attachments/${id}`);mutSeq+=1;await openDoc(S.doc,true);load({silent:true,force:true});}return;}
     else if(a==='open-report'){showExportModal();return;}
     else if(a==='exp-xlsx'||a==='exp-docx'){
-      const gm=$('#global-modal');if(gm)gm.innerHTML='';
       const ext=a==='exp-xlsx'?'xlsx':'docx';
-      const qp=[];
+      const body={};
       if(S.page==='doc'&&S.doc){
-        qp.push('doc_id='+S.doc);
+        body.doc_id=S.doc;
       }else{
         if(S.page!=='docs'){
-          if(S.periodMode==='day'&&S.day)qp.push('date='+encodeURIComponent(S.day));
+          if(S.periodMode==='day'&&S.day)body.date=S.day;
           else{
-            if(S.year)qp.push('year='+S.year);
-            if(S.periodMode==='quarter'&&S.quarter)qp.push('quarter='+S.quarter);
-            else if(S.periodMode==='month'&&S.month>=0)qp.push('month='+(S.month+1));
+            if(S.year)body.year=+S.year;
+            if(S.periodMode==='quarter'&&S.quarter)body.quarter=+S.quarter;
+            else if(S.periodMode==='month'&&S.month>=0)body.month=S.month+1;
           }
         }
-        if(S.f.st&&S.f.st!=='all')qp.push('status='+encodeURIComponent(S.f.st));
-        if(S.f.org&&S.f.org!=='all')qp.push('org_id='+encodeURIComponent(S.f.org));
-        if(S.f.uid&&S.f.uid!=='all')qp.push('user_id='+encodeURIComponent(S.f.uid));
-        if(S.f.q)qp.push('q='+encodeURIComponent(S.f.q));
+        if(S.f.st&&S.f.st!=='all')body.status=S.f.st;
+        if(S.f.org&&S.f.org!=='all')body.org_id=+S.f.org;
+        if(S.f.uid&&S.f.uid!=='all')body.user_id=+S.f.uid;
+        if(S.f.q)body.q=S.f.q;
       }
-      await downloadFile(`reports/export.${ext}${qp.length?'?'+qp.join('&'):''}`,`hujjat-hisobot.${ext}`);
+      await downloadReportWithTicket(ext,body);
       return;
     }
     else if(a==='theme'){if(typeof localStorage!=='undefined')localStorage.setItem('ui_theme',v);if(v==='auto')document.documentElement.removeAttribute('data-theme');else document.documentElement.setAttribute('data-theme',v)}
