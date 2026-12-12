@@ -265,6 +265,12 @@ async function loadTelegramLink(){
   const r=await api('GET','auth/telegram-link',undefined,true,true);
   if(!r.error){S.tgLink=r;if(S.page==='set'&&!isUiBusyEditing())render();}
 }
+async function tryAutoLinkTelegram(){
+  const initData=typeof window!=='undefined'?window.Telegram?.WebApp?.initData:'';
+  if(!initData||!S.me||S.me.onboarding_required||S.me.telegram_linked)return;
+  const r=await api('POST','auth/telegram-link',{init_data:initData},true,true);
+  if(!r.error&&r.ok){S.me.telegram_linked=true;if(S.page==='set'&&!isUiBusyEditing())render();}
+}
 async function loadArchive(){
   const r=await api('GET','archive');
   if(!r.error&&Array.isArray(r.data)){S.archive=r.data;render();}
@@ -498,7 +504,7 @@ function showUserModal(uid){
     <label>Lavozim<input id="u-pos" class="inp" value="${esc(u?.pos||'')}" placeholder="Lavozim"></label>
     <label>Telefon raqami<input id="u-phone" type="tel" class="inp" value="${esc(u?.phone||'')}" placeholder="+998901234567"></label>
     <label>Rol<select id="u-role" class="inp">${['user','operator','viewer','admin'].map(r=>`<option value="${r}"${(u?.role||'user')===r?' selected':''}>${ROLE_UZ[r]}</option>`).join('')}</select></label>
-    <label>Telegram Chat ID (ixtiyoriy)<input id="u-tg" class="inp" value="${esc(u?.telegram_chat_id||'')}" placeholder="Masalan: 123456789"></label>
+    <label>Telegram Chat ID (ixtiyoriy)<input id="u-tg" class="inp" value="${esc(u?.telegram_chat_id||'')}" placeholder="Avtomatik ulanadi (botga /ulash yoki Start orqali)"></label>
     <label>Vaqtinchalik parol${u?' (o\u02bbzgartirish uchun)':' *'}<input id="u-pwd" type="password" class="inp" placeholder="Kamida 8 belgi"></label>
     <label class="full" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer"><input id="u-reset" type="checkbox" ${(!u||u.auth_reset_required)?'checked':''}> Xodim kirgach parolni o\u02bbzi o\u02bbzgartirishi shart</label>
   </div><div class="modal-actions">
@@ -572,7 +578,7 @@ function setV(){
   const tgUrl=S.tgLink?.url||'';
   return`<h2>Sozlamalar</h2>
 <div class="pn" style="margin-top:12px"><div class="bar"><h3 style="margin:0;flex:1">🤖 Telegram bot integratsiyasi</h3><span class="${tgLinked?'st-on':'st-off'}">${tgLinked?'● Ulangan'+(S.tgLink?.telegram_username?' (@'+esc(S.tgLink.telegram_username)+')':''):'○ Ulanmagan'}</span></div>
-<p class="mut" style="margin:0 0 12px">Botga ulanganingizdan so\u02bbng sizga biriktirilgan nazorat varaqalari, muddatlar va hujjat fayllari to\u02bbg\u02bbridan-to\u02bbg\u02bbri Telegramingizga yuboriladi.</p>
+<p class="mut" style="margin:0 0 12px">Chat ID raqamini bilishingiz shart emas: pastdagi tugma orqali botda <b>Start</b> bosing (yoki botga <code>/ulash &lt;login&gt; &lt;parol&gt;</code> yuboring) — topshiriqlar va nazorat varaqalari shu Telegramingizga avtomatik keladi.</p>
 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn" data-a="link-tg">${tgUrl?'🔗 Telegram botni ulash':'🤖 Telegramga ulanish yo\u02bbriqnomasi'}</button>${S.tgLink?.bot_username?`<span class="mut" style="font-size:12px">Bot: @${esc(S.tgLink.bot_username)}</span>`:''}</div>
 <div id="tg-link-msg" class="mut" style="margin-top:8px;font-size:12px"></div></div>
 <div class="pn"><h3>Ko\u02bbrinish</h3><div class="chips">${[['auto','Avtomatik'],['light','Yorug\u02bb'],['dark','Qorong\u02bbi']].map(([v,l])=>`<button class="chip${curTh===v?' on':''}" data-a="theme" data-v="${v}">${l}</button>`).join('')}</div><h3>Asosiy rang</h3><div class="chips">${['#f08a1c','#1fbf84','#4f8cff','#d94f9a'].map(c=>`<span class="sw${curAc===c?' on':''}" style="background:${c}" data-a="accent" data-v="${c}"></span>`).join('')}</div></div>
@@ -976,6 +982,7 @@ document.addEventListener('click',async ev=>{
         mutSeq+=1;lastDataSig='';renderedAuthReset=null;
         S.page='dash';
         await load({force:true});
+        tryAutoLinkTelegram();
         render();
         loadUnread();
       }
@@ -1029,7 +1036,7 @@ function loginUI(){$('#app').innerHTML='<div class="lgn pn"><h1>Hujjat aylanish 
   }
   S.page='dash';
   render();
-  if(!S.me?.onboarding_required)loadUnread();
+  if(!S.me?.onboarding_required){loadUnread();tryAutoLinkTelegram();}
   if(typeof setInterval==='function'){
     setInterval(()=>{if(S.me?.onboarding_required)return;loadUnread();if(typeof document.visibilityState==='undefined'||document.visibilityState==='visible')load({silent:true,renderIfChanged:true});},15000);
     setInterval(()=>{const c=$('#clk');if(c)c.textContent='🕒 '+nowClock();},30000);

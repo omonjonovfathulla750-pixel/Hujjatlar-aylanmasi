@@ -290,7 +290,8 @@ export function createTelegramService({ config, logger, fetchImpl = fetch }) {
         '📌 Qisqa yoʻllanma:',
         '1. Pastdagi "🚀 Tizimga kirish" tugmasi orqali platformani oching.',
         '2. Yangi xodim boʻlsangiz, birinchi marta U001 / 12345678 orqali kirib shaxsiy profilingizni yarating.',
-        '3. Sizga biriktirilgan nazorat varaqalari va hujjat fayllari avtomatik tarzda shu chatga yuboriladi.' + extra,
+        '3. Sizga biriktirilgan nazorat varaqalari va hujjat fayllari avtomatik tarzda shu chatga yuboriladi.',
+        `🆔 Sizning Chat ID: ${chatId}` + extra,
       ].join('\n');
 
       await sendMessage({ chatId, text: guide, replyMarkup: launchKeyboard() }).catch((e) => {

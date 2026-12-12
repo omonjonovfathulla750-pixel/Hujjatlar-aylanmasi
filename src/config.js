@@ -38,7 +38,8 @@ export function loadConfig(env = process.env) {
     warnings.push('DEMO_PASSWORD berilmagan: dev uchun standart parol ishlatildi');
   }
 
-  const employeePassword = env.EMPLOYEE_PASSWORD ?? (demoPassword || '12345678');
+  const rawEmpPw = String(env.EMPLOYEE_PASSWORD || '').trim();
+  const employeePassword = rawEmpPw || demoPassword || '12345678';
   const tursoUrl = String(env.TURSO_DATABASE_URL || '').trim();
   const tursoAuthToken = String(env.TURSO_AUTH_TOKEN || '').trim();
   const botToken = String(env.BOT_TOKEN || '').trim();

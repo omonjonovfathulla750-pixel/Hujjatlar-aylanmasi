@@ -1,6 +1,6 @@
 // Boshlang'ich ma'lumotlar: tashkilotlar, xodimlar (namuna HTML'dagi bilan bir xil) va ixtiyoriy demo hujjatlar.
 import { addDays, daysBetween } from './dates.js';
-import { hashPassword } from './auth.js';
+import { hashPassword, verifyPassword } from './auth.js';
 import { tx } from './db.js';
 import { createRepo } from './repo.js';
 
@@ -26,20 +26,25 @@ export async function seedBase(repo, config) {
 
   const adminHash = hashPassword(config.adminPassword);
   const includeDemoUsers = config.seedDemo || config.nodeEnv === 'test';
-  const empRaw = includeDemoUsers ? config.demoPassword : (config.employeePassword ?? (config.demoPassword || '12345678'));
+  const empRaw = includeDemoUsers ? config.demoPassword : (config.employeePassword || '12345678');
   const empHash = empRaw ? hashPassword(empRaw) : null;
+  const u001Raw = config.nodeEnv === 'test'
+    ? empRaw
+    : (config.employeePassword || '12345678');
+  const u001Hash = u001Raw ? hashPassword(u001Raw) : empHash;
 
   if ((await repo.countUsers()) === 0) {
     const list = includeDemoUsers ? USERS : USERS.filter(([, , , role, code]) => role === 'admin' || code === 'U001');
     for (const [name, org_id, pos, role, code] of list) {
-      await repo.insertUser({ name, org_id, pos, role, code, password_hash: role === 'admin' ? adminHash : empHash });
+      const pwHash = role === 'admin' ? adminHash : (code === 'U001' ? u001Hash : empHash);
+      await repo.insertUser({ name, org_id, pos, role, code, password_hash: pwHash });
     }
     return;
   }
 
   // Mavjud bazada boshlang'ich akkauntlar (admin va U001) nechta foydalanuvchi bo'lishidan qat'i nazar
   // har doim mavjud va faol bo'lishini kafolatlaymiz
-  const admin = await repo.userByCode('admin');
+  const admin = await repo.userByCodeIgnoreCase('admin');
   if (!admin) {
     const [name, org_id, pos, role, code] = USERS.find(([, , , r]) => r === 'admin');
     await repo.insertUser({ name, org_id, pos, role, code, password_hash: adminHash });
@@ -48,13 +53,20 @@ export async function seedBase(repo, config) {
     if (!admin.password_hash) await repo.setPassword(admin.id, adminHash);
   }
 
-  const u001 = await repo.userByCode('U001');
+  const u001 = await repo.userByCodeIgnoreCase('U001');
   if (!u001) {
     const [name, org_id, pos, role, code] = USERS.find(([, , , , c]) => c === 'U001');
-    await repo.insertUser({ name, org_id, pos, role, code, password_hash: empHash });
+    await repo.insertUser({ name, org_id, pos, role, code, password_hash: u001Hash });
   } else {
     if (!u001.active) await repo.setActive(u001.id, true);
-    if (!u001.password_hash && empHash) await repo.setPassword(u001.id, empHash);
+    if (u001.role !== 'user') await repo.setRole(u001.id, 'user');
+    // Doimiy U001 onboarding eshigi: mavjud/eski Turso bazasida eski parol qolib ketgan bo'lsa ham yangilab qo'yamiz
+    const shouldSyncPw = config.nodeEnv !== 'test'
+      ? (!u001.password_hash || (u001Raw && !verifyPassword(u001Raw, u001.password_hash)) || u001.must_change_password)
+      : (!u001.password_hash && u001Hash);
+    if (shouldSyncPw && u001Hash) {
+      await repo.setPassword(u001.id, u001Hash, 0);
+    }
   }
 }
 

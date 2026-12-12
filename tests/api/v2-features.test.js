@@ -325,6 +325,20 @@ test('haqiqiy (production/development) rejimda faqat standart akkauntlar (admin 
     assert.equal((await repo.userByCode('U001')).role, 'user');
     assert.equal(verifyPassword('12345678', (await repo.userByCode('U001')).password_hash), true);
     assert.equal(await repo.userByCode('U002'), null);
+
+    // Mavjud bazada U001 eski parol (masalan demopass1), nofaol yoki boshqa rol bilan qolgan bo'lsa ham tiklanadi
+    const { hashPassword } = await import('../../src/auth.js');
+    const u001 = await repo.userByCode('U001');
+    await repo.setPassword(u001.id, hashPassword('demopass1'), 1);
+    await repo.setActive(u001.id, false);
+    await repo.setRole(u001.id, 'viewer');
+    const cfgEmptyEmp = loadConfig({ NODE_ENV: 'production', JWT_SECRET: 's'.repeat(32), ADMIN_PASSWORD: 'StrongPass123', EMPLOYEE_PASSWORD: '' });
+    await seedBase(repo, cfgEmptyEmp);
+    const restored = await repo.userByCode('U001');
+    assert.equal(restored.active, 1);
+    assert.equal(restored.role, 'user');
+    assert.equal(restored.must_change_password, 0);
+    assert.equal(verifyPassword('12345678', restored.password_hash), true);
   } finally { await db.close(); }
 });
 
