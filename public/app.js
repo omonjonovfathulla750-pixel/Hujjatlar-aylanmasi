@@ -22,8 +22,8 @@ const MN=['Yanvar','Fevral','Mart','Aprel','May','Iyun','Iyul','Avgust','Sentyab
 const ST={ok:'Vaqtida bajarildi',late:'Muddatdan oshdi',prog:'Jarayonda',new:'Biriktirilmagan'},ORDER=['late','prog','new','ok'],ROLE_UZ={admin:'Admin',operator:'Operator',viewer:'Kuzatuvchi',user:'Xodim'};
 const PR_UZ={urgent:'Shoshilinch',high:'Yuqori',normal:'Oddiy',low:'Past'};
 const EVT_ICON={created:'📄',assigned:'👤',delegated:'🔀',viewed:'👁',viewed_assignee:'👁',completed:'✅',completed_late:'⚠️',signed:'✍️',transferred:'📤',received:'📥',file_uploaded:'📎',response_file:'📤',unassigned:'✖️',task_deleted:'🗑'};
-let S={me:null,orgs:[],users:[],docs:[],integrations:[],archive:[],tgLink:null,T:[],page:'dash',doc:null,periodMode:'month',year:+today.slice(0,4),quarter:Math.ceil(+today.slice(5,7)/3),month:+today.slice(5,7)-1,calYear:+today.slice(0,4),calMonth:+today.slice(5,7)-1,day:today,f:{q:'',st:'all',org:'all',uid:'all',ty:'all'},unread:0,notifications:[]};
-let lastLoadAt=0,loadInFlight=null,lastDataSig='',renderedPage='dash',mutSeq=0,kpiSt=false,dirtyForm=false;
+let S={me:null,orgs:[],users:[],docs:[],integrations:[],archive:[],tgLink:null,T:[],page:'dash',doc:null,periodMode:'year',year:+today.slice(0,4),quarter:Math.ceil(+today.slice(5,7)/3),month:+today.slice(5,7)-1,calYear:+today.slice(0,4),calMonth:+today.slice(5,7)-1,day:today,f:{q:'',st:'all',org:'all',uid:'all',ty:'all'},unread:0,notifications:[]};
+let lastLoadAt=0,loadInFlight=null,lastDataSig='',renderedPage='dash',mutSeq=0,kpiSt=false,dirtyForm=false,dnNewKey='';
 
 // ---- Token / API ----
 const tok=()=>localStorage.getItem('tk');
@@ -95,22 +95,32 @@ let previewUrl=null;
 function pvTableHtml(rows){
  return`<div class="pv-wrap"><table class="pv-tbl"><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
+function renderPdfPagesHtml(pv){
+ if(!pv||pv.error||!Array.isArray(pv.pages)||!pv.pages.length)return'<p class="mut" style="font-size:12px;margin:8px 0 0">Agar PDF fayli matn qatlamsiz (skaner) koʻrinishida boʻlsa, yuqoridagi «⬇ Yuklab olish» tugmasidan foydalaning.</p>';
+ return`<div class="pv-pages" style="margin-top:10px">${pv.pages.map((p,i)=>`<div class="pv-page"><div class="pv-page-hdr">📄 ${i+1}-sahifa</div><pre style="white-space:pre-wrap;font-size:12.5px;margin:0;font-family:inherit">${esc(p)}</pre></div>`).join('')}</div>`;
+}
 async function previewFile(fileId,fallbackName,mimeHint){
  const m=$('#global-modal');
- if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:860px"><div class="bar"><h3 style="margin:0;flex:1">📄 ${esc(fallbackName||'Fayl')}</h3><button class="mini" data-a="close-gmodal">✕</button></div><p class="loading">Fayl yuklanmoqda...</p></div></div>`;
+ if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:880px"><div class="bar"><h3 style="margin:0;flex:1">📄 ${esc(fallbackName||'Fayl')}</h3><button class="mini" data-a="close-gmodal">✕</button></div><p class="loading">Fayl yuklanmoqda...</p></div></div>`;
  const hintName=(fallbackName||'').toLowerCase(),hintMime=(mimeHint||'').toLowerCase();
- const fastDirect=hintMime.includes('pdf')||hintName.endsWith('.pdf')||(hintMime.startsWith('image/')&&!hintMime.includes('svg'))||/\.(png|jpe?g|webp)$/i.test(hintName);
- if(fastDirect){
+ const isPdfHint=hintMime.includes('pdf')||hintName.endsWith('.pdf');
+ const isImgHint=(hintMime.startsWith('image/')&&!hintMime.includes('svg'))||/\.(png|jpe?g|webp)$/i.test(hintName);
+ if(isImgHint){
   const tk=await api('POST',`attachments/${fileId}/ticket`);
   if(tk.error){if(m)m.innerHTML='';return;}
   const name=tk.orig_name||fallbackName||'fayl';
-  const mime=(tk.mime_type||hintMime||'').toLowerCase();
   previewUrl=`/api/v1/attachments/view/${tk.ticket}`;
-  const isPdf=mime.includes('pdf')||name.toLowerCase().endsWith('.pdf');
-  const body=isPdf
-   ?`<iframe src="${previewUrl}" style="width:100%;height:65vh;border:0;border-radius:12px;background:#fff"></iframe><p class="mut" style="font-size:11px;margin:8px 0 0">Mobil qurilmada PDF koʻrinmasa, «↗ Ochish» yoki «⬇ Yuklab olish» tugmasini bosing.</p>`
-   :`<img src="${previewUrl}" style="max-width:100%;max-height:70vh;border-radius:12px;display:block;margin:0 auto">`;
-  if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:860px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0;flex:1">📄 ${esc(name)}</h3><a class="btn gh sm" href="${previewUrl}" target="_blank" rel="noopener">↗ Ochish</a><button class="btn sm" data-a="dl-file" data-id="${fileId}" data-name="${esc(name)}">⬇ Yuklab olish</button><button class="mini" data-a="close-gmodal">✕</button></div>${body}</div></div>`;
+  const body=`<img src="${previewUrl}" style="max-width:100%;max-height:74vh;border-radius:12px;display:block;margin:0 auto">`;
+  if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:880px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0;flex:1">📄 ${esc(name)}</h3><button class="btn sm" data-a="dl-file" data-id="${fileId}" data-name="${esc(name)}">⬇ Yuklab olish</button><button class="mini" data-a="close-gmodal">✕</button></div>${body}</div></div>`;
+  return;
+ }
+ if(isPdfHint){
+  const [tk,pv]=await Promise.all([api('POST',`attachments/${fileId}/ticket`),api('GET',`attachments/${fileId}/preview`,undefined,true,true)]);
+  if(tk.error){if(m)m.innerHTML='';return;}
+  const name=tk.orig_name||fallbackName||'fayl';
+  previewUrl=`/api/v1/attachments/view/${tk.ticket}`;
+  const body=`<object data="${previewUrl}#view=FitH" type="application/pdf" class="pv-frame"><iframe src="${previewUrl}" class="pv-frame"></iframe></object>${renderPdfPagesHtml(pv)}`;
+  if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:880px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0;flex:1">📄 ${esc(name)}</h3><button class="btn sm" data-a="dl-file" data-id="${fileId}" data-name="${esc(name)}">⬇ Yuklab olish</button><button class="mini" data-a="close-gmodal">✕</button></div>${body}</div></div>`;
   return;
  }
  const pv=await api('GET',`attachments/${fileId}/preview`);
@@ -123,26 +133,29 @@ async function previewFile(fileId,fallbackName,mimeHint){
   const pHtml=(pv.paragraphs||[]).map(p=>`<p class="pv-p">${esc(p)}</p>`).join('');
   const tHtml=(pv.tables||[]).map(tb=>`<div style="margin-top:10px">${pvTableHtml(tb)}</div>`).join('');
   body=`<div class="pv-wrap">${pHtml}${tHtml||(!pHtml?'<p class="mut">Hujjat bo\u02bbsh</p>':'')}</div>`;
+ }else if(pv.kind==='slides'){
+  body=`<div class="pv-pages">${(pv.slides||[]).map(s=>`<div class="pv-page"><div class="pv-page-hdr">Slayd ${s.num}</div>${(s.lines||[]).map(tx=>`<p class="pv-p">${esc(tx)}</p>`).join('')||'<p class="mut">Bo\u02bbsh slayd</p>'}</div>`).join('')||'<p class="mut">Slaydlar topilmadi</p>'}</div>`;
+ }else if(pv.kind==='archive'){
+  body=`<div class="pv-wrap"><table class="pv-tbl"><thead><tr><th>Fayl nomi</th><th>Hajmi</th></tr></thead><tbody>${(pv.entries||[]).map(e=>`<tr><td>${esc(e.name)}</td><td>${fmtSize(e.size||0)}</td></tr>`).join('')||'<tr><td colspan="2" class="mut">Arxiv bo\u02bbsh</td></tr>'}</tbody></table></div>`;
  }else if(pv.kind==='text'){
   body=`<pre class="pv-wrap" style="white-space:pre-wrap;font-size:13px;margin:0">${esc(pv.text)}</pre>`;
+ }else if(pv.kind==='pdf'){
+  const tk=await api('POST',`attachments/${fileId}/ticket`);
+  if(tk.error){if(m)m.innerHTML='';return;}
+  previewUrl=`/api/v1/attachments/view/${tk.ticket}`;
+  body=`<object data="${previewUrl}#view=FitH" type="application/pdf" class="pv-frame"><iframe src="${previewUrl}" class="pv-frame"></iframe></object>${renderPdfPagesHtml(pv)}`;
  }else{
   const mime=(pv.mime_type||mimeHint||'').toLowerCase();
-  if(mime.includes('pdf')||(mime.startsWith('image/')&&!mime.includes('svg'))){
+  if(mime.startsWith('image/')&&!mime.includes('svg')){
    const tk=await api('POST',`attachments/${fileId}/ticket`);
    if(tk.error){if(m)m.innerHTML='';return;}
    previewUrl=`/api/v1/attachments/view/${tk.ticket}`;
-   const tabBtn=`<a class="btn gh sm" href="${previewUrl}" target="_blank" rel="noopener">↗ Ochish</a>`;
-   if(mime.includes('pdf')){
-    body=`<iframe src="${previewUrl}" style="width:100%;height:65vh;border:0;border-radius:12px;background:#fff"></iframe>`;
-   }else{
-    body=`<img src="${previewUrl}" style="max-width:100%;max-height:70vh;border-radius:12px;display:block;margin:0 auto">`;
-   }
-   if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:860px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0;flex:1">📄 ${esc(name)}</h3>${tabBtn}<button class="btn sm" data-a="dl-file" data-id="${fileId}" data-name="${esc(name)}">⬇ Yuklab olish</button><button class="mini" data-a="close-gmodal">✕</button></div>${body}</div></div>`;
-   return;
+   body=`<img src="${previewUrl}" style="max-width:100%;max-height:74vh;border-radius:12px;display:block;margin:0 auto">`;
+  }else{
+   body=`<p class="mut" style="padding:20px 0">Ushbu fayl formatini (${esc(mime||'hujjat')}) ichki ko\u02bbrishda ochib bo\u02bblmadi. Ko\u02bbrish uchun «⬇ Yuklab olish» tugmasidan foydalaning.</p>`;
   }
-  body=`<p class="mut" style="padding:20px 0">Ushbu fayl formatini (${esc(mime||'hujjat')}) brauzerda bevosita ko\u02bbrish imkoniyati yo\u02bbq. Ko\u02bbrish uchun yuklab oling.</p>`;
  }
- if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:860px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0;flex:1">📄 ${esc(name)}</h3><button class="btn sm" data-a="dl-file" data-id="${fileId}" data-name="${esc(name)}">⬇ Yuklab olish</button><button class="mini" data-a="close-gmodal">✕</button></div>${body}</div></div>`;
+ if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box" style="max-width:880px"><div class="bar" style="margin-bottom:10px"><h3 style="margin:0;flex:1">📄 ${esc(name)}</h3><button class="btn sm" data-a="dl-file" data-id="${fileId}" data-name="${esc(name)}">⬇ Yuklab olish</button><button class="mini" data-a="close-gmodal">✕</button></div>${body}</div></div>`;
 }
 
 function fileToBase64(file){
@@ -233,7 +246,7 @@ function isUiBusyEditing(){
   if(ae&&/^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName))return true;
   if(typeof document.querySelectorAll!=='function')return false;
   if([...document.querySelectorAll('input[type="file"]')].some(el=>el.files&&el.files.length>0))return true;
-  return[...document.querySelectorAll('.resp-note,#df-note,#n-ti,#n-no,#n-dept,#org-new-inp,#sp-cur,#sp-new,#sp-con,#sms-url,#sms-login,#sms-pass,#sms-sender,#sms-test-phone')].some(el=>String(el.value||'').trim().length>0);
+  return[...document.querySelectorAll('.resp-note,#df-note,#n-ti,#n-no,#n-dept,#org-new-inp,#sp-cur,#sp-new,#sp-con,#dn-url,#dn-token,#e-org-name')].some(el=>String(el.value||'').trim().length>0);
 }
 function hasOpenModal(){
   const gm=$('#global-modal'),um=$('#user-modal');
@@ -339,12 +352,14 @@ function filterBar({showPeriod=true,showEmp=true,showOrg=true,showStatus=true,sh
     ${hasActiveFilters()?'<button class="btn gh sm" data-a="clear-filters">✕ Tozalash</button>':''}
   </div>`;
 }
-const taskTable=l=>`<div class="pn sc"><table><thead><tr><th>Hujjat №</th><th>Mazmuni</th><th>Kim bergan</th><th>Bajaruvchilar</th><th>Muddat</th><th>Holat</th>${isA()?'<th></th>':''}</tr></thead><tbody>${l.map(t=>`<tr class="rw" data-a="doc" data-id="${t.doc.id}"><td><b>${esc(t.doc.number)}</b><small>${esc(t.doc.type)}</small></td><td>${esc(t.title)}</td><td>${esc(short(user(t.issued_by).name))}</td><td>${t.assignees.map(a=>{const k=ast(a,t);return`<span class="as ${k}">${esc(short(user(a.user_id).name))} ${k==='ok'?'✓ '+(a.done_date||''):k==='late'?'!':'…'}</span>`}).join('')||'<span class="mut">—</span>'}</td><td>${t.deadline}</td><td>${badge(t.st)}</td>${isA()?`<td><button class="mini" data-a="del-task" data-id="${t.id}" title="Topshiriqni oʻchirish" style="color:var(--late)">🗑</button></td>`:''}</tr>`).join('')||`<tr><td colspan="${isA()?7:6}" class="mut">Topshiriq topilmadi</td></tr>`}</tbody></table></div>`;
+const dueMeta=(deadline,doneDate)=>{if(!deadline)return'';if(doneDate){const d=days(doneDate,deadline);return d>=0?`<small class="due-ok">${d===0?'Muddatida bajarildi':d+' kun oldin bajarildi'}</small>`:`<small class="due-late">${Math.abs(d)} kun kechikib bajarildi</small>`;}const d=days(today,deadline);if(d<0)return`<small class="due-late">${Math.abs(d)} kun o\u02bbtib ketdi</small>`;if(d===0)return'<small class="due-warn">Bugun oxirgi kun</small>';return`<small class="${d<=2?'due-warn':'due-ok'}">${d} kun qoldi</small>`;};
+const taskDueHtml=t=>{const allDone=t.assignees.length&&t.assignees.every(a=>a.done_date);const maxDone=allDone?t.assignees.reduce((m,a)=>a.done_date>m?a.done_date:m,''):null;return dueMeta(t.deadline,maxDone);};
+const taskTable=l=>`<div class="pn sc"><table><thead><tr><th>Hujjat №</th><th>Mazmuni</th><th>Kim bergan</th><th>Bajaruvchilar</th><th>Muddat</th><th>Holat</th>${isA()?'<th></th>':''}</tr></thead><tbody>${l.map(t=>`<tr class="rw" data-a="doc" data-id="${t.doc.id}"><td><b>${esc(t.doc.number)}</b><small>${esc(t.doc.type)}</small></td><td>${esc(t.title)}</td><td>${esc(short(user(t.issued_by).name))}</td><td>${t.assignees.map(a=>{const k=ast(a,t);return`<span class="as ${k}">${esc(short(user(a.user_id).name))} ${k==='ok'?'✓ '+(a.done_date||''):k==='late'?'!':'…'}</span>`}).join('')||'<span class="mut">—</span>'}</td><td>${t.deadline}${taskDueHtml(t)}</td><td>${badge(t.st)}</td>${isA()?`<td><button class="mini" data-a="del-task" data-id="${t.id}" title="Topshiriqni oʻchirish" style="color:var(--late)">🗑</button></td>`:''}</tr>`).join('')||`<tr><td colspan="${isA()?7:6}" class="mut">Topshiriq topilmadi</td></tr>`}</tbody></table></div>`;
 const tasksTbl=()=>taskTable(filteredTasks({usePeriod:true,useStatus:true}));
 const docMatchesFilter=(d,ql)=>{const uid=!seeAll()?S.me.id:(S.f.uid==='all'?null:+S.f.uid);return(S.f.org==='all'||d.org_id===+S.f.org)&&(S.f.ty==='all'||d.type===S.f.ty)&&(!uid||d.tasks.some(t=>t.assignees.some(a=>a.user_id===uid)))&&(S.f.st==='all'||d.tasks.some(t=>{const ev=evalForUser({...t,st:tst(t)},uid);return ev&&ev.st===S.f.st}))&&(!ql||(d.number+' '+d.title+' '+d.type+' '+(d.department||'')).toLowerCase().includes(ql))};
 const docTaskWorst=d=>{const uid=!seeAll()?S.me.id:(S.f.uid==='all'?null:+S.f.uid);const sts=d.tasks.map(t=>evalForUser({...t,st:tst(t)},uid)).filter(Boolean);return worst(sts)||'new'};
 const docsTbl=()=>{const ql=q_();const l=S.docs.filter(d=>docMatchesFilter(d,ql)).sort((a,b)=>b.created_at.localeCompare(a.created_at)||b.id-a.id);
- return`<div class="pn sc"><table><thead><tr><th>№</th><th>Mazmuni</th><th>Tashkilot / Boʻlim</th><th>Fayllar</th><th>Bajarilish holati</th><th>Sana</th><th></th></tr></thead><tbody>${l.map(d=>{const fc=(d.attachments||[]).length+d.tasks.reduce((n,t)=>n+t.assignees.reduce((m,a)=>m+(a.files||[]).length,0),0);return`<tr class="rw" data-a="doc" data-id="${d.id}"><td><b>${esc(d.number)}</b><small>${esc(d.type)}</small></td><td>${esc(d.title)}<small class="pri-${d.priority||'normal'}">${PR_UZ[d.priority||'normal']||''}</small></td><td>${esc(org(d.org_id).name)}${d.department?`<small>${esc(d.department)}</small>`:''}</td><td>${fc?`📎 ${fc}`:'<span class="mut">—</span>'}</td><td>${badge(docTaskWorst(d))}</td><td>${d.created_at}</td><td style="white-space:nowrap"><button class="mini" data-a="timeline" data-id="${d.id}" title="Hayot sikli">📊</button>${isA()?`<button class="mini" data-a="del-doc" data-id="${d.id}" title="Hujjatni oʻchirish" style="color:var(--late)">🗑</button>`:''}</td></tr>`}).join('')||'<tr><td colspan="7" class="mut">Hujjat topilmadi</td></tr>'}</tbody></table></div>`};
+ return`<div class="pn sc"><table><thead><tr><th>№</th><th>Mazmuni</th><th>Tashkilot / Boʻlim</th><th>Fayllar</th><th>Bajarilish holati</th><th>Sana</th><th></th></tr></thead><tbody>${l.map(d=>{const fc=(d.attachments||[]).length+d.tasks.reduce((n,t)=>n+t.assignees.reduce((m,a)=>m+(a.files||[]).length,0),0);const firstT=d.tasks[0]?{...d.tasks[0]}:null;return`<tr class="rw" data-a="doc" data-id="${d.id}"><td><b>${esc(d.number)}</b><small>${esc(d.type)}</small></td><td>${esc(d.title)}<small class="pri-${d.priority||'normal'}">${PR_UZ[d.priority||'normal']||''}</small></td><td>${esc(org(d.org_id).name)}${d.department?`<small>${esc(d.department)}</small>`:''}</td><td>${fc?`📎 ${fc}`:'<span class="mut">—</span>'}</td><td>${badge(docTaskWorst(d))}${firstT?taskDueHtml(firstT):''}</td><td>${d.created_at}</td><td style="white-space:nowrap"><button class="mini" data-a="timeline" data-id="${d.id}" title="Hayot sikli">📊</button>${isA()?`<button class="mini" data-a="del-doc" data-id="${d.id}" title="Hujjatni oʻchirish" style="color:var(--late)">🗑</button>`:''}</td></tr>`}).join('')||'<tr><td colspan="7" class="mut">Hujjat topilmadi</td></tr>'}</tbody></table></div>`};
 
 function dash(){
  const A=filteredTasks({usePeriod:false,useStatus:false});
@@ -404,7 +419,7 @@ const filePickHtml=(id,multiple=false)=>`<label class="file-pick"><input type="f
 const initials=n=>short(n).split(/\s+/).map(x=>x[0]||'').join('').slice(0,2).toUpperCase()||'X';
 const respItemHtml=f=>`<div class="att-chip"><div class="att-info"><span class="att-name">📄 ${esc(f.orig_name)} <span class="mut" style="font-weight:400">(${fmtSize(f.size_bytes)})${f.archived_tg?' · ☁️ Telegram Arxiv':''}</span></span>${f.note?`<span class="att-note">📝 ${esc(f.note)}</span>`:''}</div><div style="display:flex;gap:4px;align-items:center"><button data-a="view-file" data-id="${f.id}" data-name="${esc(f.orig_name)}" data-mime="${esc(f.mime_type||'')}" title="Ko\u02bbrish">👁 Ko\u02bbrish</button><button data-a="dl-file" data-id="${f.id}" data-name="${esc(f.orig_name)}" title="Yuklab olish">⬇</button>${isA()?`<button data-a="del-file" data-id="${f.id}" title="Faylni o\u02bbchirish (Admin)" style="color:var(--late)">🗑</button>`:''}</div></div>`;
 const taskCard=t=>{const st=tst(t),free=S.users.filter(u=>u.role==='user'&&u.active&&!u.onboarding_required&&!t.assignees.some(a=>a.user_id===u.id));
- return`<div class="pn"><div class="bar"><b style="flex:1">${esc(t.title)}</b>${badge(st)}${isA()?`<button class="mini" data-a="del-task" data-id="${t.id}" title="Topshiriqni oʻchirish" style="color:var(--late)">🗑 Topshiriqni oʻchirish</button>`:''}</div><p class="mut" style="margin:0 0 8px">Bergan: ${esc(user(t.issued_by).name)} · muddat ${t.deadline}</p>${t.assignees.map(a=>{const k=ast(a,t);const uObj=user(a.user_id);const delegTo=a.delegated_to?user(a.delegated_to):{name:null};const isOwn=a.user_id===S.me.id;const canAct=admin()||isOwn;
+ return`<div class="pn"><div class="bar"><b style="flex:1">${esc(t.title)}</b>${badge(st)}${isA()?`<button class="mini" data-a="del-task" data-id="${t.id}" title="Topshiriqni oʻchirish" style="color:var(--late)">🗑 Topshiriqni oʻchirish</button>`:''}</div><p class="mut" style="margin:0 0 8px">Bergan: ${esc(user(t.issued_by).name)} · muddat ${t.deadline} ${taskDueHtml(t)}</p>${t.assignees.map(a=>{const k=ast(a,t);const uObj=user(a.user_id);const delegTo=a.delegated_to?user(a.delegated_to):{name:null};const isOwn=a.user_id===S.me.id;const canAct=admin()||isOwn;
  return`<div class="exec-card"><div class="exec-head"><div class="exec-user"><div class="exec-av">${esc(initials(uObj.name))}</div><div><b>${esc(uObj.name)}</b><small>${esc(org(uObj.org_id).name)} · biriktirgan: ${esc(user(a.assigned_by).name)}, ${a.assigned_at}</small><div class="meta-pills">${a.viewed_at?`<span class="viewed-tag">👁 Ko\u02bbrildi: ${fmt(a.viewed_at)}</span>`:'<span class="not-viewed">Hali ko\u02bbrilmagan</span>'}${a.delegated_to?`<span class="deleg-tag">🔀 → ${esc(delegTo.name)} ga uzatildi${a.delegation_note?' ('+esc(a.delegation_note)+')':''}</span>`:''}</div>${a.completion_note?`<div class="resp-quote">💬 <b>Ijro iqtibosi:</b> ${esc(a.completion_note)}${a.done_at?` <span class="mut">(${fmt(a.done_at)})</span>`:''}</div>`:''}</div></div><div class="exec-acts"><span class="bd ${k}">${k==='ok'?'✓ '+a.done_date:k==='late'?(a.done_date?'Kech '+a.done_date:'Muddati o\u02bbtdi'):'Jarayonda'}</span>
  ${isOwn?`<button class="mini" data-a="done" data-id="${a.id}" data-v="${a.done_date?'':'1'}" title="${a.done_date?'Bajarilishni bekor qilish':'Bajarildi deb belgilash'}">${a.done_date?'\u21ba Bekor':'✓ Bajarildi'}</button>`:''}
  ${canAct?`<button class="mini" data-a="delegate" data-aid="${a.id}" title="Boshqa xodimga uzatish">🔀 Uzatish</button>`:''}
@@ -469,7 +484,7 @@ const usersV=()=>{
  const pool=S.T.filter(t=>inP(t));
  return`<div class="bar"><h2>Xodimlar</h2>${isA()?'<button class="btn" data-a="new-user">＋ Yangi xodim</button>':''}</div>
 ${filterBar({showPeriod:true,showEmp:false,showOrg:true,showStatus:false,showType:false})}
-<div class="pn sc" style="margin-top:12px"><table><thead><tr><th>Xodim</th><th>Tashkilot / Boʻlim</th><th>Lavozim</th><th>Rol</th><th>Holat</th><th>Roʻyxatdan oʻtgan</th><th>Topshiriq</th><th>Vaqtida</th><th>Jarayonda</th><th>Kechikkan</th><th>Samaradorlik</th>${isA()?'<th>ID / Login</th><th></th>':'<th></th>'}</tr></thead><tbody>${uList.map(u=>{const s=sum(pool.map(t=>evalForUser(t,u.id)).filter(Boolean));return`<tr ${!u.active?'style="opacity:.5"':''}><td>${esc(u.name)}${u.onboarding_required?' <span class="bd new">Shablon eshik</span>':''}</td><td>${esc(org(u.org_id).name)}${u.department?`<small>${esc(u.department)}</small>`:''}</td><td>${esc(u.pos||'')}</td><td>${ROLE_UZ[u.role]||u.role}</td><td>${u.active?'<span class="active-y">● Faol</span>':'<span class="active-n">● Bloklangan</span>'}</td><td>${fmt(u.created_at)}</td><td>${s.total}</td><td><i class="ok">${s.ok}</i></td><td><i class="prog">${s.prog}</i></td><td><i class="late">${s.late}</i></td><td><span class="mini-bar"><i style="width:${s.pct}%"></i></span>${s.pct}%</td>${isA()?`<td>${esc(u.code||'')}</td><td style="white-space:nowrap"><button class="mini" data-a="emp-dash" data-id="${u.id}" title="Statistika">📊</button><button class="mini" data-a="edit-user" data-id="${u.id}" title="Tahrirlash">✏️</button><button class="mini" data-a="toggle-user" data-id="${u.id}" data-v="${u.active?'0':'1'}" title="${u.active?'Bloklash':'Faollashtirish'}">${u.active?'🔒':'🔓'}</button>${u.id!==S.me.id?`<button class="mini" data-a="del-user" data-id="${u.id}" title="Xodimni o\u02bbchirish" style="color:var(--late)">🗑</button>`:''}</td>`:`<td><button class="mini" data-a="emp-dash" data-id="${u.id}" title="Statistika">📊</button></td>`}</tr>`}).join('')}</tbody></table></div><div id="user-modal"></div>`;
+<div class="pn sc" style="margin-top:12px"><table><thead><tr><th>Xodim</th><th>Tashkilot / Boʻlim</th><th>Lavozim</th><th>Rol</th><th>Holat</th><th>Roʻyxatdan oʻtgan</th><th>Topshiriq</th><th>Vaqtida</th><th>Jarayonda</th><th>Kechikkan</th><th>Samaradorlik</th>${isA()?'<th>ID / Login</th><th></th>':'<th></th>'}</tr></thead><tbody>${uList.map(u=>{const s=sum(pool.map(t=>evalForUser(t,u.id)).filter(Boolean));return`<tr ${!u.active?'style="opacity:.5"':''}><td>${esc(u.name)}${u.onboarding_required?' <span class="bd new">Shablon eshik</span>':''}${u.phone?`<small>${esc(u.phone)}</small>`:''}</td><td>${esc(org(u.org_id).name)}${u.department?`<small>${esc(u.department)}</small>`:''}</td><td>${esc(u.pos||'')}</td><td>${ROLE_UZ[u.role]||u.role}</td><td>${u.active?'<span class="active-y">● Faol</span>':'<span class="active-n">● Bloklangan</span>'}</td><td>${fmt(u.created_at)}</td><td>${s.total}</td><td><i class="ok">${s.ok}</i></td><td><i class="prog">${s.prog}</i></td><td><i class="late">${s.late}</i></td><td><span class="mini-bar"><i style="width:${s.pct}%"></i></span>${s.pct}%</td>${isA()?`<td>${esc(u.code||'')}</td><td style="white-space:nowrap"><button class="mini" data-a="emp-dash" data-id="${u.id}" title="Statistika">📊</button><button class="mini" data-a="edit-user" data-id="${u.id}" title="Tahrirlash">✏️</button><button class="mini" data-a="toggle-user" data-id="${u.id}" data-v="${u.active?'0':'1'}" title="${u.active?'Bloklash':'Faollashtirish'}">${u.active?'🔒':'🔓'}</button>${u.id!==S.me.id?`<button class="mini" data-a="del-user" data-id="${u.id}" title="Xodimni o\u02bbchirish" style="color:var(--late)">🗑</button>`:''}</td>`:`<td><button class="mini" data-a="emp-dash" data-id="${u.id}" title="Statistika">📊</button></td>`}</tr>`}).join('')}</tbody></table></div><div id="user-modal"></div>`;
 };
 
 function showUserModal(uid){
@@ -481,6 +496,7 @@ function showUserModal(uid){
     <label>Tashkilot<select id="u-org" class="inp">${S.orgs.map(o=>`<option value="${o.id}"${u?.org_id===o.id?' selected':''}>${esc(o.name)}</option>`).join('')}</select></label>
     <label>Boʻlim<input id="u-dept" class="inp" value="${esc(u?.department||'')}" placeholder="Bo\u02bblim nomi"></label>
     <label>Lavozim<input id="u-pos" class="inp" value="${esc(u?.pos||'')}" placeholder="Lavozim"></label>
+    <label>Telefon raqami<input id="u-phone" type="tel" class="inp" value="${esc(u?.phone||'')}" placeholder="+998901234567"></label>
     <label>Rol<select id="u-role" class="inp">${['user','operator','viewer','admin'].map(r=>`<option value="${r}"${(u?.role||'user')===r?' selected':''}>${ROLE_UZ[r]}</option>`).join('')}</select></label>
     <label>Telegram Chat ID (ixtiyoriy)<input id="u-tg" class="inp" value="${esc(u?.telegram_chat_id||'')}" placeholder="Masalan: 123456789"></label>
     <label>Vaqtinchalik parol${u?' (o\u02bbzgartirish uchun)':' *'}<input id="u-pwd" type="password" class="inp" placeholder="Kamida 8 belgi"></label>
@@ -525,6 +541,7 @@ function showOnboardingModal(){
         <label class="full">Ism va Familiya *<input id="reg-name" class="inp" placeholder="Masalan: Rustam Karimov" autocomplete="name"></label>
         <label class="full">Tashkilot<select id="reg-org" class="inp">${orgOpts}</select></label>
         <label class="full">Boʻlim va Lavozimi *<input id="reg-pos" class="inp" placeholder="Masalan: Moliya boʻlimi yetakchi mutaxassisi"></label>
+        <label class="full">Telefon raqami *<input id="reg-phone" type="tel" class="inp" placeholder="+998901234567" autocomplete="tel"></label>
         <label class="full">Yangi shaxsiy Login *<input id="reg-login" class="inp" placeholder="Masalan: r_karimov" autocomplete="username"></label>
         <label>Yangi Parol *<input id="reg-pw" type="password" class="inp" placeholder="Kamida 8 belgi" autocomplete="new-password"></label>
         <label>Parolni tasdiqlash *<input id="reg-pw2" type="password" class="inp" placeholder="Parolni takrorlang" autocomplete="new-password"></label>
@@ -539,18 +556,19 @@ function showOnboardingModal(){
 }
 
 // ---- Tashkilotlar ----
-const orgsV=()=>`<div class="bar"><h2>Tashkilotlar</h2>${admin()?`<div style="display:flex;gap:8px;align-items:center"><input id="org-new-inp" placeholder="Yangi tashkilot nomi"><button class="btn" data-a="add-org">＋ Qo\u02bbshish</button></div>`:''}</div><div class="k4" style="margin-top:12px">${S.orgs.map(o=>{const ds=S.docs.filter(d=>d.org_id===o.id),s=sum(S.T.filter(t=>t.doc.org_id===o.id));return`<div class="pn"><b>${esc(o.name)}</b><p class="mut">${S.users.filter(u=>u.org_id===o.id&&u.role==='user').length} xodim</p><p>Hujjat: <b>${ds.length}</b><br>Topshiriq: <b>${s.total}</b><br>Samaradorlik: <b>${s.pct}%</b></p></div>`}).join('')}</div>`;
+const orgsV=()=>`<div class="bar"><h2>Tashkilotlar</h2>${admin()?`<div style="display:flex;gap:8px;align-items:center"><input id="org-new-inp" placeholder="Yangi tashkilot nomi"><button class="btn" data-a="add-org">＋ Qo\u02bbshish</button></div>`:''}</div><div class="k4" style="margin-top:12px">${S.orgs.map(o=>{const ds=S.docs.filter(d=>d.org_id===o.id),s=sum(S.T.filter(t=>t.doc.org_id===o.id));return`<div class="pn"><div class="bar" style="margin-bottom:6px"><b style="flex:1">${esc(o.name)}</b>${admin()?`<button class="mini" data-a="edit-org" data-id="${o.id}" title="Tahrirlash">✏️</button>`:''}${isA()?`<button class="mini" data-a="del-org" data-id="${o.id}" title="O\u02bbchirish" style="color:var(--late)">🗑</button>`:''}</div><p class="mut">${S.users.filter(u=>u.org_id===o.id&&u.role==='user').length} xodim</p><p>Hujjat: <b>${ds.length}</b><br>Topshiriq: <b>${s.total}</b><br>Samaradorlik: <b>${s.pct}%</b></p></div>`}).join('')}</div>`;
 
-// ---- Sozlamalar (real sozlamalar, parol yangilash va SMS provayderini o'rnatish) ----
-const SMS_PRESETS={eskiz:'https://notify.eskiz.uz/api/message/sms/send',playmobile:'https://send.smsxabar.uz/broker-api/send',custom:''};
+// ---- Sozlamalar (Telegram, ko'rinish, parol va Doc Nazorat API integratsiyasi) ----
 function setV(){
   const curTh=(typeof localStorage!=='undefined'&&localStorage.getItem('ui_theme'))||'dark';
   const curAc=(typeof localStorage!=='undefined'&&localStorage.getItem('ui_accent'))||'#f08a1c';
-  const smsRow=(S.integrations||[]).find(x=>x.key==='sms_provider');
-  const cfg=smsRow?.value||{};
-  const prov=cfg.provider||(/eskiz/i.test(cfg.api_url||'')?'eskiz':(/smsxabar|playmobile/i.test(cfg.api_url||'')?'playmobile':'eskiz'));
-  const configured=Boolean(cfg.api_url);
-const tgLinked=Boolean(S.me?.telegram_linked||S.tgLink?.linked);
+  const dnRow=(S.integrations||[]).find(x=>x.key==='doc_system');
+  const dn=dnRow?.value||{};
+  const dnReady=Boolean(dn.has_inbound_api_key||dn.api_url);
+  const origin=(typeof location!=='undefined'&&location.origin&&location.origin!=='null')?location.origin:'';
+  const ingestUrl=origin+'/api/v1/integrations/doc-nazorat/ingest';
+  const reportUrl=origin+'/api/v1/integrations/doc-nazorat/report';
+  const tgLinked=Boolean(S.me?.telegram_linked||S.tgLink?.linked);
   const tgUrl=S.tgLink?.url||'';
   return`<h2>Sozlamalar</h2>
 <div class="pn" style="margin-top:12px"><div class="bar"><h3 style="margin:0;flex:1">🤖 Telegram bot integratsiyasi</h3><span class="${tgLinked?'st-on':'st-off'}">${tgLinked?'● Ulangan'+(S.tgLink?.telegram_username?' (@'+esc(S.tgLink.telegram_username)+')':''):'○ Ulanmagan'}</span></div>
@@ -563,18 +581,22 @@ const tgLinked=Boolean(S.me?.telegram_linked||S.tgLink?.linked);
   <label>Yangi parol<input id="sp-new" type="password" autocomplete="new-password" placeholder="Kamida 8 belgi"></label>
   <label class="full">Tasdiqlash<input id="sp-con" type="password" autocomplete="new-password" placeholder="Yangi parolni takrorlang"></label>
 </div><div style="margin-top:12px"><button class="btn" data-a="change-pw">Parolni yangilash</button></div><div id="sp-msg"></div></div>
-${isA()?`<div class="pn"><div class="bar"><h3 style="margin:0;flex:1">📱 SMS provayderini o\u02bbrnatish</h3><span class="${configured?'st-on':'st-off'}">${configured?'● O\u02bbrnatilgan'+(smsRow.updated_at?' ('+smsRow.updated_at+')':''):'○ O\u02bbrnatilmagan'}</span></div>
-<div class="form-gr" style="max-width:680px">
-  <label>Provayder<select id="sms-prov" data-f="sms-prov">${opts([['eskiz','Eskiz.uz'],['playmobile','Playmobile'],['custom','Maxsus HTTP API']],prov)}</select></label>
-  <label>API manzili (URL)<input id="sms-url" value="${esc(cfg.api_url||SMS_PRESETS[prov]||'')}" placeholder="https://notify.eskiz.uz/api/message/sms/send"></label>
-  <label>Login / Email<input id="sms-login" value="${esc(cfg.login||'')}" placeholder="API login yoki email"></label>
-  <label>Parol / Bearer Token<input id="sms-pass" type="password" placeholder="${cfg.has_password?'Saqlangan (yangilash uchun kiriting)':'Parol yoki API token'}"></label>
-  <label>Yuboruvchi nomi (Sender / From)<input id="sms-sender" value="${esc(cfg.sender||'')}" placeholder="4546"></label>
-  <label>Test telefon raqami<input id="sms-test-phone" value="${esc(cfg.test_phone||'')}" placeholder="+998901234567"></label>
-  <label class="full" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer"><input id="sms-enabled" type="checkbox" ${cfg.enabled?'checked':''}> SMS xabarnoma yuborishni faollashtirish</label>
+${isA()?`<div class="pn"><div class="bar"><h3 style="margin:0;flex:1">🔗 Doc Nazorat moduli integratsiyasi (API)</h3><span class="${dnReady?'st-on':'st-off'}">${dnReady?'● Sozlangan':'○ Ulanmagan'}</span></div>
+<p class="mut" style="margin:0 0 10px">Tashqi <b>Doc Nazorat</b> tizimidan tushgan topshiriqlarni API kalit orqali avtomatik qabul qilish va muddat/ijro holatini proporsional tarzda qaytarish:</p>
+<div class="code-box" style="margin-bottom:10px"><b>1. Kiruvchi Webhook (Doc Nazorat → Ushbu tizim):</b>\nPOST ${esc(ingestUrl)}\nHeader: X-API-Key: &lt;API_KALIT&gt;\nBody: { "number": "DN-105", "title": "...", "deadline": "2026-12-31", "assignee_login": "U002" }\n\n<b>2. Proporsional Ijro Hisoboti (Ushbu tizim → Doc Nazorat):</b>\nGET ${esc(reportUrl)} (days_remaining, elapsed_pct, status)</div>
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+  <button class="btn sm" data-a="gen-dn-key">🔑 API kalit yaratish / yangilash</button>
+  <span class="mut" style="font-size:12px">Faol kalit: ${dn.inbound_key_preview?`<code>${esc(dn.inbound_key_preview)}</code>`:'Yaratilmagan'}</span>
 </div>
-<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" data-a="save-sms-prov">💾 Saqlash</button><button class="btn gh" data-a="test-sms-prov">📤 Test SMS yuborish</button>${configured?'<button class="mini" data-a="del-sms-prov" style="color:var(--late)">🗑 Oʻchirish</button>':''}</div>
-<div id="sms-prov-msg"></div></div>`:''}`}
+${dnNewKey?`<div class="code-box ok-msg" style="margin-bottom:10px"><b>Yangi API kalit (xavfsiz joyga saqlang, qayta to\u02bbliq ko\u02bbrinmaydi):</b>\n${esc(dnNewKey)}</div>`:''}
+<div class="form-gr" style="max-width:680px">
+  <label>Tashqi Doc Nazorat API manzili (URL)<input id="dn-url" value="${esc(dn.api_url||'')}" placeholder="https://doc-nazorat.example.uz/api/tasks"></label>
+  <label>Tashqi API Token<input id="dn-token" type="password" placeholder="${dn.has_token?'Saqlangan (yangilash uchun kiriting)':'Bearer token'}"></label>
+  <label class="full" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer"><input id="dn-enabled" type="checkbox" ${dn.enabled!==false?'checked':''}> Sinxronizatsiyani faollashtirish</label>
+</div>
+${dn.last_sync_at?`<p class="mut" style="font-size:12px;margin:8px 0 0">Oxirgi sinxronlash: ${fmt(dn.last_sync_at)} (${esc(dn.last_sync_status||'')})</p>`:''}
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" data-a="save-dn">💾 Saqlash</button><button class="btn gh" data-a="sync-dn">🔄 Hozir sinxronlash</button>${dn.api_url?'<button class="mini" data-a="del-dn" style="color:var(--late)">🗑 Oʻchirish</button>':''}</div>
+<div id="dn-msg"></div></div>`:''}`}
 
 // ---- Bildirishnomalar ----
 const notifDocId=n=>{if(n.doc_id)return n.doc_id;const m=/№\s*([^\s·,]+)/.exec((n.title||'')+' '+(n.body||''));const d=m&&S.docs.find(x=>x.number===m[1]);return d?d.id:''};
@@ -641,21 +663,6 @@ function render(){
   if(typeof scrollTo==='function'){if(pageChanged)scrollTo(0,0);else if(sy)scrollTo(0,sy);}
 }
 
-function smsFormPayload(isTest=false){
-  const p={
-    provider:$('#sms-prov')?.value||'eskiz',
-    api_url:($('#sms-url')?.value||'').trim(),
-    login:($('#sms-login')?.value||'').trim(),
-    sender:($('#sms-sender')?.value||'').trim(),
-    test_phone:($('#sms-test-phone')?.value||'').trim(),
-    enabled:!!$('#sms-enabled')?.checked,
-  };
-  const pwd=$('#sms-pass')?.value||'';
-  if(pwd)p.password=pwd;
-  if(isTest)p.test_connection=true;
-  return p;
-}
-
 // ---- Voqealar ----
 document.addEventListener('click',async ev=>{
   const t=ev.target.closest('[data-a]');if(!t)return;
@@ -666,6 +673,7 @@ document.addEventListener('click',async ev=>{
     const a=t.dataset.a,v=t.dataset.v,id=+t.dataset.id;let sync=false;
     if(a==='go'){
       dirtyForm=false;
+      if(t.dataset.p!=='set')dnNewKey='';
       S.page=t.dataset.p;
       if(t.dataset.s!==undefined){S.f.st=t.dataset.s||'all';kpiSt=true;}
       else if(kpiSt){S.f.st='all';kpiSt=false;}
@@ -778,6 +786,28 @@ document.addEventListener('click',async ev=>{
       const r=await api('POST','organizations',{name});
       if(!r.error){S.orgs.push(r);dirtyForm=false;}
     }
+    else if(a==='edit-org'){
+      const o=S.orgs.find(x=>x.id===id);if(!o)return;
+      const m=$('#global-modal');
+      if(m)m.innerHTML=`<div class="modal-wrap"><div class="modal-box"><h3>🏛 Tashkilotni tahrirlash</h3><div class="form-gr"><label class="full">Tashkilot nomi<input id="e-org-name" class="inp" value="${esc(o.name)}"></label></div><div id="e-org-err" class="err-msg"></div><div class="modal-actions"><button class="btn gh" data-a="close-gmodal">Bekor qilish</button><button class="btn" data-a="save-org" data-id="${o.id}">Saqlash</button></div></div></div>`;
+      return;
+    }
+    else if(a==='save-org'){
+      const name=($('#e-org-name')?.value||'').trim();
+      const errEl=$('#e-org-err');if(errEl)errEl.textContent='';
+      if(name.length<2){if(errEl)errEl.textContent='Tashkilot nomi kamida 2 belgi bo\u02bblishi kerak';return;}
+      const r=await api('PATCH',`organizations/${id}`,{name},true,true);
+      if(r.error){if(errEl)errEl.textContent=r.error;return;}
+      const i=S.orgs.findIndex(x=>x.id===id);if(i>=0)S.orgs[i]=r;
+      const m=$('#global-modal');if(m)m.innerHTML='';
+      dirtyForm=false;
+    }
+    else if(a==='del-org'){
+      if(typeof confirm!=='function'||confirm('Ushbu tashkilot o\u02bbchirilsinmi?')){
+        const r=await api('DELETE',`organizations/${id}`);
+        if(!r.error){S.orgs=S.orgs.filter(x=>x.id!==id);if(String(S.f.org)===String(id))S.f.org='all';}
+      }
+    }
     else if(a==='create'){
       const files=$('#n-files')?.files;
       if(files&&files.length){
@@ -817,7 +847,6 @@ document.addEventListener('click',async ev=>{
       return;
     }
     else if(a==='view-file'){await previewFile(id,t.dataset.name||'fayl',t.dataset.mime||'');return;}
-    else if(a==='open-tab'){if(previewUrl&&typeof open==='function')open(previewUrl,'_blank');return;}
     else if(a==='dl-file'){await downloadFile(`attachments/${id}/download`,t.dataset.name||'fayl');return;}
     else if(a==='del-file'){if(typeof confirm!=='function'||confirm('Fayl o\u02bbchirilsinmi?')){mutSeq+=1;lastDataSig='';await api('DELETE',`attachments/${id}`);mutSeq+=1;await openDoc(S.doc,true);load({silent:true,force:true});}return;}
     else if(a==='open-report'){showExportModal();return;}
@@ -862,7 +891,8 @@ document.addEventListener('click',async ev=>{
       const uid=+t.dataset.id||0;const pwd=$('#u-pwd')?.value;
       const resetReq=!!$('#u-reset')?.checked;
       const tgChat=($('#u-tg')?.value||'').trim();
-      const data={name:$('#u-name')?.value,department:($('#u-dept')?.value||'').trim()||null,pos:$('#u-pos')?.value,role:$('#u-role')?.value,org_id:+$('#u-org')?.value,auth_reset_required:resetReq,telegram_chat_id:tgChat||null};
+      const phone=($('#u-phone')?.value||'').trim();
+      const data={name:$('#u-name')?.value,department:($('#u-dept')?.value||'').trim()||null,pos:$('#u-pos')?.value,phone:phone||null,role:$('#u-role')?.value,org_id:+$('#u-org')?.value,auth_reset_required:resetReq,telegram_chat_id:tgChat||null};
       if(!uid)data.code=$('#u-code')?.value;
       if(pwd)data.password=pwd;
       if(!uid&&!data.password){alert('Parol majburiy');return;}
@@ -881,26 +911,46 @@ document.addEventListener('click',async ev=>{
         if(!r.error)sync=true;
       }
     }
-    else if(a==='save-sms-prov'||a==='test-sms-prov'){
-      const payload=smsFormPayload(a==='test-sms-prov');
-      const msgEl=$('#sms-prov-msg');
-      if(!payload.api_url){if(msgEl){msgEl.className='err-msg';msgEl.textContent='API manzilini kiriting';}return;}
-      const r=await api('POST','integrations/sms_provider',payload);
-      if(!r.error){
-        dirtyForm=false;
+    else if(a==='gen-dn-key'){
+      const r=await api('POST','integrations/doc-nazorat/key',{});
+      if(!r.error&&r.api_key){
+        dnNewKey=r.api_key;
         await loadIntegrations();
-        const afterMsg=$('#sms-prov-msg');
-        if(afterMsg){
-          afterMsg.className=r.status==='error'?'err-msg':'ok-msg';
-          afterMsg.textContent=r.message||(r.status==='saved'?'✅ SMS provayderi saqlandi':'✅ Tayyor');
-        }
+        render();
       }
       return;
     }
-    else if(a==='del-sms-prov'){
-      if(typeof confirm!=='function'||confirm('SMS provayder sozlamalari o\u02bbchirilsinmi?')){
-        const r=await api('DELETE','integrations/sms_provider');
-        if(!r.error)await loadIntegrations();
+    else if(a==='save-dn'){
+      const api_url=($('#dn-url')?.value||'').trim();
+      const token=($('#dn-token')?.value||'').trim();
+      const enabled=!!$('#dn-enabled')?.checked;
+      const payload={api_url,enabled};
+      if(token)payload.token=token;
+      const r=await api('POST','integrations/doc_system',payload,true,true);
+      if(r.error){const el=$('#dn-msg');if(el){el.className='err-msg';el.textContent=r.error;}return;}
+      dirtyForm=false;
+      await loadIntegrations();
+      const el=$('#dn-msg');if(el){el.className='ok-msg';el.textContent='✅ Doc Nazorat sozlamalari saqlandi';}
+      return;
+    }
+    else if(a==='sync-dn'){
+      const r=await api('POST','integrations/doc-nazorat/sync',{},true,true);
+      await loadIntegrations();
+      if(!r.error){
+        await load({silent:true,force:true});
+        render();
+      }
+      const el=$('#dn-msg');
+      if(el){
+        el.className=r.error?'err-msg':'ok-msg';
+        el.textContent=r.error?r.error:(r.message||`✅ Sinxronlandi: ${r.created||0} ta yangi, ${r.updated||0} ta yangilandi`);
+      }
+      return;
+    }
+    else if(a==='del-dn'){
+      if(typeof confirm!=='function'||confirm('Doc Nazorat integratsiyasi o\u02bbchirilsinmi?')){
+        const r=await api('DELETE','integrations/doc_system');
+        if(!r.error){dnNewKey='';await loadIntegrations();render();}
       }
       return;
     }
@@ -908,16 +958,18 @@ document.addEventListener('click',async ev=>{
       const errEl=$('#reg-err');if(errEl)errEl.textContent='';
       const full_name=($('#reg-name')?.value||'').trim();
       const position=($('#reg-pos')?.value||'').trim();
+      const phone=($('#reg-phone')?.value||'').trim();
       const login=($('#reg-login')?.value||'').trim();
       const password=$('#reg-pw')?.value||'';
       const password_confirm=$('#reg-pw2')?.value||'';
       const org_id=+($('#reg-org')?.value||1)||1;
       if(full_name.length<2){if(errEl)errEl.textContent='Ism va familiyani kiriting';return;}
       if(position.length<2){if(errEl)errEl.textContent='Boʻlim va lavozimni kiriting';return;}
+      if(!/^\+?[0-9\s()-]{9,20}$/.test(phone)||phone.replace(/\D/g,'').length<9){if(errEl)errEl.textContent='Telefon raqamingizni toʻgʻri kiriting (masalan: +998901234567)';return;}
       if(!/^[a-zA-Z0-9._-]{2,64}$/.test(login)){if(errEl)errEl.textContent='Login kamida 2 ta belgi (lotin harflari, raqamlar, . _ -) boʻlishi kerak';return;}
       if(password.length<8){if(errEl)errEl.textContent='Parol kamida 8 belgidan iborat boʻlishi kerak';return;}
       if(password!==password_confirm){if(errEl)errEl.textContent='Parol va tasdiqlash paroli mos kelmadi';return;}
-      const r=await api('POST','auth/register-employee',{full_name,position,login,password,password_confirm,org_id},true,true);
+      const r=await api('POST','auth/register-employee',{full_name,position,phone,login,password,password_confirm,org_id},true,true);
       if(r.error){if(errEl)errEl.textContent=r.error;return;}
       if(r.access_token){
         saveTokens(r);
@@ -959,7 +1011,6 @@ document.addEventListener('change',ev=>{const t=ev.target;
  if(t&&t.type==='file'&&t.closest){dirtyForm=true;const lbl=t.closest('.file-pick')?.querySelector?.('.file-name');if(lbl){const fs=t.files;lbl.textContent=!fs||!fs.length?'Tanlanmagan':fs.length===1?`${fs[0].name} (${fmtSize(fs[0].size)})`:`${fs.length} ta fayl tanlandi`;}return;}
  const f=t?.dataset?.f;
  if(!f){if(t&&t.id!=='q'&&/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName))dirtyForm=true;return;}
- if(f==='sms-prov'){dirtyForm=true;const u=$('#sms-url');if(u&&(!u.value||Object.values(SMS_PRESETS).includes(u.value)))u.value=SMS_PRESETS[t.value]||'';return;}
  if(f==='fst'){S.f.st=t.value;kpiSt=false;}else if(f==='forg')S.f.org=t.value;else if(f==='fuid')S.f.uid=t.value;else if(f==='fty')S.f.ty=t.value;else if(f==='pmode'){S.periodMode=t.value;if(S.periodMode==='day'&&!S.day)S.day=today;}else if(f==='fday'){S.day=t.value||today;S.periodMode='day';}else if(f==='quarter'){S.quarter=+t.value;S.periodMode='quarter';}else if(f==='month'){S.month=+t.value;S.periodMode='month';}else if(f==='cyear'){S.calYear=+t.value;S.day=`${S.calYear}-${pad(Math.max(S.calMonth,0)+1)}-01`}else if(f==='cmonth'){S.calMonth=+t.value;S.day=`${S.calYear}-${pad(Math.max(S.calMonth,0)+1)}-01`}else{S[f]=+t.value;}render()});
 document.addEventListener('input',ev=>{const t=ev.target;if(t?.id!=='q'){if(t&&!t.dataset?.f&&/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName))dirtyForm=true;return;}S.f.q=t.value;const dt=$('#dt');if(!dt)return;if(S.page==='docs')dt.innerHTML=docsTbl();else if(S.page==='tasks')dt.innerHTML=tasksTbl();else if(S.page==='archive')dt.innerHTML=archiveTbl();else if(S.page==='dash')dt.innerHTML=taskTable(filteredTasks({usePeriod:true,useStatus:true}).slice(0,20));});
 document.addEventListener('keydown',ev=>{if(ev.target.id==='q'&&ev.key==='Enter'){S.page='docs';render();$('#q')?.focus?.()}});

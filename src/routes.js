@@ -26,12 +26,13 @@ const schemas = {
   registerEmployee: obj({
     full_name: { type: 'string', minLength: 2, maxLength: 200 },
     position: { type: 'string', minLength: 2, maxLength: 200 },
+    phone: { type: 'string', minLength: 7, maxLength: 30 },
     login: { type: 'string', minLength: 2, maxLength: 64 },
     password: { type: 'string', minLength: 8, maxLength: 200, trim: false },
     password_confirm: { type: 'string', minLength: 1, maxLength: 200, trim: false },
     org_id: id,
     department: { type: 'string', maxLength: 200, nullable: true },
-  }, ['full_name', 'position', 'login', 'password']),
+  }, ['full_name', 'position', 'phone', 'login', 'password']),
   docCreate: obj({
     number: { type: 'string', minLength: 1, maxLength: 50 },
     type: { type: 'string', enum: DOC_TYPES },
@@ -139,6 +140,11 @@ const schemas = {
     bot_token: { type: 'string', maxLength: 500, trim: false },
     chat_id: { type: 'string', maxLength: 100 },
   }),
+  docNazoratIngest: {
+    type: 'object',
+    additionalProperties: true,
+    properties: {},
+  },
 };
 
 const withDefaults = (q) => ({ page: 1, per_page: 20, ...q });
@@ -303,6 +309,17 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
       handler: ({ body, ctx }) => svc.createOrganization(ctx, body),
     },
     {
+      method: 'PATCH', path: '/organizations/:id', roles: MANAGERS, tags: ['Maʼlumotnomalar'],
+      summary: 'Tashkilot nomini tahrirlash',
+      body: obj({ name: { type: 'string', minLength: 2, maxLength: 200 } }, ['name']),
+      handler: ({ body, params, ctx }) => svc.updateOrganization(ctx, params.id, body),
+    },
+    {
+      method: 'DELETE', path: '/organizations/:id', status: 204, roles: ['admin'], tags: ['Maʼlumotnomalar'],
+      summary: 'Tashkilotni oʻchirish (faqat admin)',
+      async handler({ params, ctx }) { await svc.deleteOrganization(ctx, params.id); return new Reply(204); },
+    },
+    {
       method: 'GET', path: '/stats/summary', tags: ['Hisobotlar'], summary: 'Topshiriqlar statistikasi (yil/oy boʻyicha)',
       query: schemas.statsQuery,
       handler: ({ user, query }) => svc.stats(user, query),
@@ -357,6 +374,7 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
         org_id: id,
         department: { type: 'string', maxLength: 200, nullable: true },
         pos: { type: 'string', maxLength: 200 },
+        phone: { type: 'string', maxLength: 30, nullable: true },
         role: { type: 'string', enum: ['admin', 'operator', 'viewer', 'user'] },
         code: { type: 'string', minLength: 2, maxLength: 50 },
         password: { type: 'string', minLength: 8, maxLength: 200, trim: false },
@@ -371,6 +389,7 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
         name: { type: 'string', minLength: 2, maxLength: 200 },
         department: { type: 'string', maxLength: 200, nullable: true },
         pos: { type: 'string', maxLength: 200 },
+        phone: { type: 'string', maxLength: 30, nullable: true },
         role: { type: 'string', enum: ['admin', 'operator', 'viewer', 'user'] },
         org_id: id,
         password: { type: 'string', minLength: 8, maxLength: 200, trim: false },
@@ -385,10 +404,32 @@ export function buildRoutes({ svc, repo, version, startedAt = Date.now() }) {
       async handler({ params, ctx }) { await svc.deleteUserAdmin(ctx, params.id); return new Reply(204); },
     },
 
-    // ---- Integratsiyalar ----
+    // ---- Integratsiyalar & Doc Nazorat moduli ----
     {
       method: 'GET', path: '/integrations', roles: ['admin'], tags: ['Integratsiya'], summary: 'Barcha integratsiya sozlamalari',
       handler: async ({ user }) => ({ data: await svc.getIntegrations(user) }),
+    },
+    {
+      method: 'POST', path: '/integrations/doc-nazorat/key', roles: ['admin'], tags: ['Integratsiya'],
+      summary: 'Doc Nazorat moduli uchun kiruvchi API kalitini yaratish / yangilash',
+      handler: ({ ctx }) => svc.generateDocNazoratKey(ctx),
+    },
+    {
+      method: 'POST', path: '/integrations/doc-nazorat/ingest', allowApiKey: true, roles: MANAGERS, tags: ['Integratsiya'],
+      summary: 'Doc Nazorat modulidan kelgan topshiriqlarni toʻgʻridan-toʻgʻri qabul qilish (X-API-Key yoki JWT)',
+      maxBodyBytes: MAX_UPLOAD_BODY, body: schemas.docNazoratIngest,
+      handler: ({ body, ctx }) => svc.ingestDocNazorat(ctx, body),
+    },
+    {
+      method: 'POST', path: '/integrations/doc-nazorat/sync', roles: ['admin'], tags: ['Integratsiya'],
+      summary: 'Doc Nazorat API manzilidan topshiriqlarni hozir sinxronlash',
+      handler: ({ ctx }) => svc.syncDocNazorat(ctx),
+    },
+    {
+      method: 'GET', path: '/integrations/doc-nazorat/report', allowApiKey: true, roles: MANAGERS, tags: ['Integratsiya'],
+      summary: 'Doc Nazorat moduli uchun proporsional ijro holati va qolgan/kechikkan vaqt hisoboti',
+      query: schemas.statsQuery,
+      handler: ({ user, query }) => svc.docNazoratReport(user, query),
     },
     {
       method: 'POST', path: '/integrations/:key', roles: ['admin'], tags: ['Integratsiya'], summary: 'Integratsiya saqlash yoki test qilish',

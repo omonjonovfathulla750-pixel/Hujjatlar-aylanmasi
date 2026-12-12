@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { openDb, tx } from '../../src/db.js';
 import { createRepo } from '../../src/repo.js';
 import { createTelegramService } from '../../src/telegram.js';
+import { addDays, todayIn } from '../../src/dates.js';
 import { id, newDoc, setupRoles, startTestApp, testConfig } from '../helpers.js';
 
 function createFakeLibsqlClient() {
@@ -171,7 +172,7 @@ test('Telegram bulut arxivi, bot /start + ulash, topshiriq yuborish va arxiv UI/
     assert.equal((await t.repo.userById(adminUser.id)).telegram_chat_id, '9001');
 
     // 1) Admin hujjat yaratadi va multipart/form-data (multer.memoryStorage) orqali PDF fayl yuklaydi
-    const doc = (await t.api('POST', '/documents', { token: admin, body: newDoc({ number: 'TG-DOC-1', title: 'Nazorat qarori' }) })).body;
+    const doc = (await t.api('POST', '/documents', { token: admin, body: newDoc({ number: 'TG-DOC-1', title: 'Nazorat qarori', deadline: addDays(todayIn('Asia/Tashkent'), 7) }) })).body;
     const pdfBytes = Buffer.from('%PDF-1.4\nCloud Archive Document');
     const docForm = new FormData();
     docForm.set('file', new Blob([pdfBytes], { type: 'application/pdf' }), 'qaror.pdf');

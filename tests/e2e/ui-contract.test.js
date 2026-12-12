@@ -150,7 +150,7 @@ test('oddiy xodim: "Yangi hujjat" tugmasi, ID ustuni va SMS bo‘limi ko‘rinma
   } finally { await t.close(); }
 });
 
-test('admin: ID ustuni va SMS provayder bo‘limi ko‘rinadi (demo SMS navbati yo‘q); operator — ID/SMS provayder yo‘q; viewer — faqat o‘qish', async () => {
+test('admin: ID ustuni va Doc Nazorat API bo‘limi ko‘rinadi (SMS demo yo‘q); operator — ID/Doc Nazorat yo‘q; viewer — faqat o‘qish', async () => {
   const t = await startTestApp({ demo: true, realClock: true });
   await setupRoles(t); // U002 = operator, U003 = viewer
   try {
@@ -159,7 +159,8 @@ test('admin: ID ustuni va SMS provayder bo‘limi ko‘rinadi (demo SMS navbati 
     assert.match(await adm.until((h) => h.includes('<h2>Xodimlar</h2>')), /<th>ID \/ Login<\/th>/);
     await adm.click({ a: 'go', p: 'set' });
     const admSet = await adm.until((h) => h.includes('<h2>Sozlamalar</h2>'));
-    assert.match(admSet, /SMS provayderini oʻrnatish/);
+    assert.match(admSet, /Doc Nazorat moduli integratsiyasi/);
+    assert.ok(!admSet.includes('SMS provayderini'));
     assert.ok(!admSet.includes('SMS navbati'));
 
     const op = await openApp(t, 'U002', 'demopass1');
@@ -170,6 +171,7 @@ test('admin: ID ustuni va SMS provayder bo‘limi ko‘rinadi (demo SMS navbati 
     const opSet = await op.until((h) => h.includes('<h2>Sozlamalar</h2>'));
     assert.ok(!opSet.includes('SMS navbati'));
     assert.ok(!opSet.includes('SMS provayderini'));
+    assert.ok(!opSet.includes('Doc Nazorat moduli integratsiyasi'));
 
     const vw = await openApp(t, 'U003', 'demopass1');
     assert.ok(!vw.app().includes('Yangi hujjat'));
@@ -385,9 +387,10 @@ test('U001 shablon onboarding: dashboard yashiriladi, yangi xodim ro‘yxatdan o
     assert.ok(!modal.includes('Jami topshiriqlar'));
     assert.ok(!modal.includes('close-modal') && !modal.includes('close-gmodal'));
 
-    // 2. Band qilingan login ('admin' yoki 'U001') rad etiladi
+    // 2. Band qilingan login ('admin' yoki 'U001') rad etiladi (majburiy telefon raqami bilan)
     b.$('#reg-name').value = 'Rustam Karimov';
     b.$('#reg-pos').value = 'Moliya boʻlimi yetakchi mutaxassisi';
+    b.$('#reg-phone').value = '+998901234567';
     b.$('#reg-org').value = '1';
     b.$('#reg-login').value = 'admin';
     b.$('#reg-pw').value = 'parol1234';
@@ -407,11 +410,12 @@ test('U001 shablon onboarding: dashboard yashiriladi, yangi xodim ro‘yxatdan o
     const secondLogin = await openApp(t, 'r_karimov', 'parol1234');
     assert.match(secondLogin.app(), /Salom, Rustam Karimov/);
 
-    // 5. Admin panelida yangi xodim va yaratilgan vaqti ko'rinadi hamda topshiriqqa tanlanadi
+    // 5. Admin panelida yangi xodim, telefon raqami va yaratilgan vaqti ko'rinadi hamda topshiriqqa tanlanadi
     const adm = await openApp(t, 'admin', 'adminpass1');
     await adm.click({ a: 'go', p: 'users' });
     const usersHtml = await adm.until((h) => h.includes('r_karimov'));
     assert.match(usersHtml, /Rustam Karimov/);
+    assert.match(usersHtml, /\+998901234567/);
     assert.match(usersHtml, /Moliya boʻlimi yetakchi mutaxassisi/);
     assert.match(usersHtml, /Roʻyxatdan oʻtgan/);
 
@@ -430,6 +434,9 @@ test('yagona Hisobot tugmasi 2 usulni ochadi; choraklik va kunlik filtrlar ishla
 
     const adm = await openApp(t, 'admin', 'adminpass1');
     const dash = adm.app();
+    // Dastlabki filtr Yillik bo'lishi va proporsional kun qoldig'i ko'rinishi kerak
+    assert.match(dash, /value="year" selected/);
+    assert.match(dash, /5 kun qoldi/);
     // Ikkita alohida tugma o'rniga bitta umumiy "Hisobot" tugmasi ko'rinadi
     assert.match(dash, /data-a="open-report"[^>]*>📊 Hisobot/);
     assert.ok(!dash.includes('data-a="exp-xlsx"'));

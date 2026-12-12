@@ -79,13 +79,13 @@ export function createRepo(db) {
     userById: async (id) => plain(await db.get('SELECT * FROM users WHERE id = ?', id)),
     userByTelegramChatId: async (chatId) => plain(await db.get('SELECT * FROM users WHERE telegram_chat_id = ?', String(chatId))),
     listUsers: async () => plainAll(await db.all(
-      'SELECT id, name, org_id, department, pos, role, code, active, must_change_password, telegram_chat_id, telegram_username, created_at FROM users ORDER BY id',
+      'SELECT id, name, org_id, department, pos, role, code, phone, active, must_change_password, telegram_chat_id, telegram_username, created_at FROM users ORDER BY id',
     )),
     countUsers: async () => Number((await db.get('SELECT COUNT(*) n FROM users'))?.n ?? 0),
     insertUser: async (u) => {
       const r = await db.run(
-        'INSERT INTO users (name, org_id, department, pos, role, code, password_hash, must_change_password, telegram_chat_id, telegram_username, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        u.name, u.org_id, u.department ?? null, u.pos ?? null, u.role, u.code,
+        'INSERT INTO users (name, org_id, department, pos, role, code, phone, password_hash, must_change_password, telegram_chat_id, telegram_username, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        u.name, u.org_id, u.department ?? null, u.pos ?? null, u.role, u.code, u.phone ?? null,
         u.password_hash ?? null, u.must_change_password ? 1 : 0,
         u.telegram_chat_id ?? null, u.telegram_username ?? null,
         u.created_at ?? new Date().toISOString(),
@@ -143,6 +143,14 @@ export function createRepo(db) {
     orgById: async (id) => plain(await db.get('SELECT id, name FROM organizations WHERE id = ?', id)),
     orgByName: async (name) => plain(await db.get('SELECT id, name FROM organizations WHERE LOWER(name) = LOWER(?)', name)),
     insertOrg: async (name) => Number((await db.run('INSERT INTO organizations (name) VALUES (?)', name)).lastInsertRowid),
+    updateOrg: async (id, name) => (await db.run('UPDATE organizations SET name = ? WHERE id = ?', name, id)).changes,
+    countOrgRefs: async (id) => {
+      const u = Number((await db.get('SELECT COUNT(*) n FROM users WHERE org_id = ?', id))?.n ?? 0);
+      const d = Number((await db.get('SELECT COUNT(*) n FROM documents WHERE org_id = ?', id))?.n ?? 0);
+      const tr = Number((await db.get('SELECT COUNT(*) n FROM transfers WHERE from_org = ? OR to_org = ?', id, id))?.n ?? 0);
+      return u + d + tr;
+    },
+    deleteOrg: async (id) => (await db.run('DELETE FROM organizations WHERE id = ?', id)).changes,
     countOrgs: async () => Number((await db.get('SELECT COUNT(*) n FROM organizations'))?.n ?? 0),
     countDocs: async () => Number((await db.get('SELECT COUNT(*) n FROM documents'))?.n ?? 0),
 

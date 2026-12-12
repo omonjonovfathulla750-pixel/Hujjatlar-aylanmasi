@@ -26,7 +26,7 @@ const STATIC = {
 };
 
 const CSP = {
-  app: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  app: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src 'self' blob:; object-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   // Swagger UI CDN'dan yuklanadi (cdn.jsdelivr.net)
   docs: "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; img-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
   api: "default-src 'none'; frame-ancestors 'none'",
@@ -169,12 +169,18 @@ export function createApp({ config, db, logger = createLogger({ level: 'silent' 
     // --- autentifikatsiya va rollar ---
     let user = null;
     if (route.auth !== false) {
-      const m = /^Bearer (.+)$/i.exec(req.headers.authorization || '');
-      if (!m) throw unauthorized('Token kerak', { code: 'missing_token' });
-      const payload = tokens.verifyAccess(m[1]);
-      user = await repo.userById(payload.sub);
-      if (!user || !user.active) throw unauthorized('Foydalanuvchi faol emas', { code: 'invalid_token' });
-      state.userId = user.id;
+      const apiKeyHdr = req.headers['x-api-key'] || (/^ApiKey\s+(.+)$/i.exec(req.headers.authorization || '')?.[1]);
+      if (route.allowApiKey && apiKeyHdr && !/^Bearer /i.test(req.headers.authorization || '')) {
+        user = await svc.authenticateDocNazoratKey(String(apiKeyHdr).trim());
+        state.userId = user.id;
+      } else {
+        const m = /^Bearer (.+)$/i.exec(req.headers.authorization || '');
+        if (!m) throw unauthorized('Token kerak', { code: 'missing_token' });
+        const payload = tokens.verifyAccess(m[1]);
+        user = await repo.userById(payload.sub);
+        if (!user || !user.active) throw unauthorized('Foydalanuvchi faol emas', { code: 'invalid_token' });
+        state.userId = user.id;
+      }
       if (route.roles && !route.roles.includes(user.role)) throw forbidden('Bu amal uchun ruxsat yoʻq');
     }
 

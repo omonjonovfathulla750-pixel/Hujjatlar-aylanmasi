@@ -319,6 +319,7 @@ async function ensureColumns(db) {
     ['users', 'created_at', 'TEXT'],
     ['users', 'telegram_chat_id', 'TEXT'],
     ['users', 'telegram_username', 'TEXT'],
+    ['users', 'phone', 'TEXT'],
     ['documents', 'department', 'TEXT'],
     ['assignees', 'completion_note', 'TEXT'],
     ['assignees', 'done_at', 'TEXT'],

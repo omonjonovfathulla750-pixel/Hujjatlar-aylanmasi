@@ -1,12 +1,12 @@
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import { burnPasswordCheck, hashPassword, verifyPassword } from './auth.js';
 import { tx } from './db.js';
-import { todayIn } from './dates.js';
+import { daysBetween, todayIn } from './dates.js';
 import { Reply, conflict, forbidden, notFound, unauthorized, unprocessable } from './errors.js';
 import { buildDocx, buildXlsx } from './export.js';
-import { previewDocx, previewXlsx } from './preview.js';
+import { previewDocx, previewLegacyOffice, previewOds, previewOdt, previewPdf, previewPptx, previewRtf, previewXlsx, previewZipList } from './preview.js';
 import { createRepo } from './repo.js';
 import { assigneeStatus, docStatus, summarize, taskStatus } from './status.js';
 
@@ -48,7 +48,7 @@ const MIME_BY_EXT = {
 };
 const SAFE_INLINE_MIMES = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'text/plain', 'text/csv']);
 const INTEGRATION_KEYS = ['sms_provider', 'doc_system', 'email_provider', 'telegram_bot'];
-const SECRET_FIELDS = ['password', 'token', 'bot_token'];
+const SECRET_FIELDS = ['password', 'token', 'bot_token', 'inbound_api_key'];
 
 function isPrivateIpv4(ip) {
   const parts = ip.split('.').map(Number);
@@ -117,10 +117,40 @@ function maskIntegrationSecrets(val) {
   for (const f of SECRET_FIELDS) {
     if (f in out) {
       out[`has_${f}`] = Boolean(out[f]);
+      if (f === 'inbound_api_key' && out[f]) {
+        const s = String(out[f]);
+        out.inbound_key_preview = s.length > 10 ? `${s.slice(0, 7)}••••${s.slice(-4)}` : '••••';
+      }
       out[f] = '';
     }
   }
   return out;
+}
+
+function normalizePhone(raw) {
+  const clean = String(raw || '').trim();
+  const digits = clean.replace(/\D/g, '');
+  if (digits.length < 9 || digits.length > 15) return null;
+  return clean.slice(0, 30);
+}
+
+function deadlineProgress(task, assignee, todayStr) {
+  if (!task?.deadline) return { days_remaining: null, execution_label: '' };
+  if (assignee?.done_date) {
+    const diff = daysBetween(assignee.done_date, task.deadline);
+    return {
+      days_remaining: diff,
+      execution_label: diff > 0
+        ? `Vaqtida bajarildi (${diff} kun oldin)`
+        : diff === 0
+          ? 'Muddat kunida bajarildi'
+          : `Kechikib bajarildi (${Math.abs(diff)} kun)`,
+    };
+  }
+  const diff = daysBetween(todayStr, task.deadline);
+  if (diff > 0) return { days_remaining: diff, execution_label: `${diff} kun qoldi` };
+  if (diff === 0) return { days_remaining: 0, execution_label: 'Bugun oxirgi kun' };
+  return { days_remaining: diff, execution_label: `${Math.abs(diff)} kun oʻtib ketdi` };
 }
 
 const STATUS_LABELS = { ok: 'Vaqtida bajarildi', late: 'Muddatdan oshdi', prog: 'Jarayonda', new: 'Biriktirilmagan' };
@@ -171,7 +201,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
   const publicUser = (u, viewer) => {
     const out = {
       id: u.id, name: u.name, org_id: u.org_id,
-      department: u.department ?? null, pos: u.pos, role: u.role, active: !!u.active,
+      department: u.department ?? null, pos: u.pos, phone: u.phone ?? null, role: u.role, active: !!u.active,
       telegram_linked: Boolean(u.telegram_chat_id),
       created_at: u.created_at ?? null,
     };
@@ -191,11 +221,20 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
     return {
       ...d,
       status: docStatus(d),
-      tasks: d.tasks.map((task) => ({
-        ...task,
-        status: taskStatus(task, t),
-        assignees: task.assignees.map((a) => ({ ...a, status: assigneeStatus(a, task, t) })),
-      })),
+      tasks: d.tasks.map((task) => {
+        const meta = deadlineProgress(task, null, t);
+        return {
+          ...task,
+          status: taskStatus(task, t),
+          days_remaining: meta.days_remaining,
+          execution_label: meta.execution_label,
+          assignees: task.assignees.map((a) => ({
+            ...a,
+            status: assigneeStatus(a, task, t),
+            ...deadlineProgress(task, a, t),
+          })),
+        };
+      }),
     };
   }
 
@@ -215,19 +254,30 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
     const targetUid = !canSeeAll(user) ? user.id : (user_id || null);
     const docs = await repo.findDocs({ user: canSeeAll(user) ? null : user, org_id, q });
     let items = docs.flatMap((d) => d.tasks.map((task) => {
-      let assignees = task.assignees.map((a) => ({ ...a, status: assigneeStatus(a, task, t) }));
+      let assignees = task.assignees.map((a) => ({
+        ...a,
+        status: assigneeStatus(a, task, t),
+        ...deadlineProgress(task, a, t),
+      }));
       let st = taskStatus(task, t);
+      const maxDone = assignees.length && assignees.every((a) => a.done_date)
+        ? assignees.reduce((m, a) => (a.done_date > m ? a.done_date : m), '')
+        : null;
+      let prog = deadlineProgress(task, maxDone ? { done_date: maxDone } : null, t);
       if (targetUid) {
         const own = assignees.find((a) => a.user_id === targetUid);
         if (!own) return null;
         assignees = [own];
         st = own.status;
+        prog = { days_remaining: own.days_remaining, execution_label: own.execution_label };
       }
       return {
         id: task.id, doc_id: d.id, doc_number: d.number, doc_type: d.type, doc_title: d.title,
         org_id: d.org_id, department: d.department ?? null, priority: d.priority || 'normal',
         title: task.title, issued_by: task.issued_by, deadline: task.deadline, date: d.created_at,
         status: st,
+        days_remaining: prog.days_remaining,
+        execution_label: prog.execution_label,
         assignees,
       };
     })).filter(Boolean);
@@ -390,6 +440,10 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       if (!/^[a-zA-Z0-9._-]{2,64}$/.test(login)) {
         throw unprocessable('Login faqat lotin harflari, raqamlar va . _ - belgilaridan iborat boʻlishi kerak (2-64 belgi)');
       }
+      const cleanPhone = normalizePhone(b.phone);
+      if (!cleanPhone) {
+        throw unprocessable('Telefon raqami toʻgʻri formatda kiritilishi shart (masalan: +998901234567)');
+      }
       if (b.password_confirm !== undefined && b.password !== b.password_confirm) {
         throw unprocessable('Parol va tasdiqlash paroli mos kelmadi');
       }
@@ -404,6 +458,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
         org_id: orgId,
         department: b.department ?? null,
         pos: b.position,
+        phone: cleanPhone,
         role: 'user',
         code: login,
         password_hash: hashPassword(b.password),
@@ -412,7 +467,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       }), 'Bu login allaqachon band qilingan, boshqa login tanlang');
 
       const created = await repo.userById(newId);
-      await audit(repo, { ...ctx, user: created }, 'register_employee', 'user', created.id, { login });
+      await audit(repo, { ...ctx, user: created }, 'register_employee', 'user', created.id, { login, phone: cleanPhone });
       return { ok: true, ...(await tokens.issue(created)), user: publicUser(created, created) };
     },
 
@@ -627,7 +682,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
         await addEvent(trepo, docId, ctx.user.id, 'created', { number: b.number, type: b.type });
         if (assignee) {
           await trepo.insertAssignee({ task_id: taskId, user_id: assignee.id, assigned_by: ctx.user.id, assigned_at: t });
-          await trepo.enqueueSmsPhone({ to: assignee.name, phone: null, text: `\u2116 ${b.number} nazorat varaqasi sizga biriktirildi`, at: t });
+          await trepo.enqueueSmsPhone({ to: assignee.name, phone: assignee.phone || null, text: `\u2116 ${b.number} nazorat varaqasi sizga biriktirildi`, at: t });
           await addEvent(trepo, docId, ctx.user.id, 'assigned', { to: assignee.id, to_name: assignee.name });
           await notify(trepo, assignee.id, 'new_task', `Yangi topshiriq: \u2116 ${b.number}`, b.title, docId);
         }
@@ -826,7 +881,8 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       await loadVisibleDoc(user, att.doc_id);
       const ext = fileExt(att.orig_name);
       const base = { id: att.id, orig_name: att.orig_name, mime_type: att.mime_type, size_bytes: att.size_bytes };
-      if (ext !== '.xlsx' && ext !== '.docx' && ext !== '.txt' && ext !== '.csv') {
+      const previewableExts = new Set(['.xlsx', '.docx', '.pptx', '.odt', '.ods', '.rtf', '.pdf', '.txt', '.csv', '.doc', '.xls', '.zip']);
+      if (!previewableExts.has(ext)) {
         return { ...base, kind: 'binary' };
       }
       const blobAtt = await repo.attachmentBlobById(attachmentId);
@@ -836,6 +892,27 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
         if (parsed) return { ...base, ...parsed };
       } else if (ext === '.docx') {
         const parsed = previewDocx(buf);
+        if (parsed) return { ...base, ...parsed };
+      } else if (ext === '.pptx') {
+        const parsed = previewPptx(buf);
+        if (parsed) return { ...base, ...parsed };
+      } else if (ext === '.odt') {
+        const parsed = previewOdt(buf);
+        if (parsed) return { ...base, ...parsed };
+      } else if (ext === '.ods') {
+        const parsed = previewOds(buf);
+        if (parsed) return { ...base, ...parsed };
+      } else if (ext === '.rtf') {
+        const parsed = previewRtf(buf);
+        if (parsed) return { ...base, ...parsed };
+      } else if (ext === '.pdf') {
+        const parsed = previewPdf(buf);
+        if (parsed) return { ...base, ...parsed };
+      } else if (ext === '.doc' || ext === '.xls') {
+        const parsed = previewLegacyOffice(buf);
+        if (parsed) return { ...base, ...parsed };
+      } else if (ext === '.zip') {
+        const parsed = previewZipList(buf);
         if (parsed) return { ...base, ...parsed };
       } else if (ext === '.txt' || ext === '.csv') {
         return { ...base, kind: 'text', text: buf.toString('utf8').slice(0, 200_000) };
@@ -898,7 +975,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       const id = await mapUnique(() => tx(db, async (tdb) => {
         const trepo = createRepo(tdb);
         const aid = await trepo.insertAssignee({ task_id: taskId, user_id: u.id, assigned_by: ctx.user.id, assigned_at: t });
-        await trepo.enqueueSmsPhone({ to: u.name, phone: null, text: `\u2116 ${task.doc_number} nazorat varaqasi sizga biriktirildi`, at: t });
+        await trepo.enqueueSmsPhone({ to: u.name, phone: u.phone || null, text: `\u2116 ${task.doc_number} nazorat varaqasi sizga biriktirildi`, at: t });
         await addEvent(trepo, task.doc_id, ctx.user.id, 'assigned', { to: u.id, to_name: u.name, task_id: taskId });
         await notify(trepo, u.id, 'new_task', `Yangi topshiriq: \u2116 ${task.doc_number}`, task.title, task.doc_id);
         await audit(trepo, ctx, 'task_assign', 'task', taskId, { user_id: u.id });
@@ -1196,9 +1273,10 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       const cleanCode = String(b.code || '').trim();
       if (await repo.userByCodeIgnoreCase(cleanCode)) throw conflict('Bu kod allaqachon mavjud');
       if (!b.password || b.password.length < 8) throw unprocessable('Parol kamida 8 belgi bo\u02bblishi kerak');
+      const cleanPhone = b.phone ? (normalizePhone(b.phone) || String(b.phone).trim().slice(0, 30)) : null;
       const id = await mapUnique(() => repo.insertUser({
         name: b.name, org_id: b.org_id, department: b.department ?? null,
-        pos: b.pos, role: b.role || 'user', code: cleanCode,
+        pos: b.pos, phone: cleanPhone, role: b.role || 'user', code: cleanCode,
         password_hash: hashPassword(b.password),
         must_change_password: b.auth_reset_required ? 1 : 0,
         telegram_chat_id: b.telegram_chat_id ? String(b.telegram_chat_id).trim() : null,
@@ -1216,6 +1294,7 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       if (b.name) fields.name = b.name;
       if (b.department !== undefined) fields.department = b.department;
       if (b.pos !== undefined) fields.pos = b.pos;
+      if (b.phone !== undefined) fields.phone = b.phone ? String(b.phone).trim().slice(0, 30) : null;
       if (b.role) fields.role = b.role;
       if (b.org_id) { if (!(await repo.orgById(b.org_id))) throw unprocessable('Tashkilot topilmadi'); fields.org_id = b.org_id; }
       if (b.auth_reset_required !== undefined && !b.password) fields.must_change_password = b.auth_reset_required ? 1 : 0;
@@ -1323,6 +1402,254 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       return { ok: true };
     },
 
+    // ---- Doc Nazorat moduli integratsiyasi (API kalit, Ingest, Sync, Proporsional hisobot) ----
+    async authenticateDocNazoratKey(rawKey) {
+      if (!rawKey) throw unauthorized('API kalit kerak', { code: 'missing_token' });
+      const saved = (await repo.getIntegration('doc_system'))?.value;
+      const expected = String(saved?.inbound_api_key || '');
+      if (!expected) throw unauthorized('Doc Nazorat API kaliti yaratilmagan', { code: 'invalid_token' });
+      const a = Buffer.from(String(rawKey));
+      const b = Buffer.from(expected);
+      if (a.length !== b.length || !timingSafeEqual(a, b)) {
+        throw unauthorized('Doc Nazorat API kaliti notoʻgʻri', { code: 'invalid_token' });
+      }
+      const adminUsers = await repo.listUsers();
+      const actor = adminUsers.find((u) => u.role === 'admin' && u.active) || { id: null, role: 'operator', name: 'Doc Nazorat API' };
+      return { ...actor, role: 'operator', apiClient: 'doc_nazorat' };
+    },
+
+    async generateDocNazoratKey(ctx) {
+      requireAdmin(ctx.user);
+      const prev = (await repo.getIntegration('doc_system'))?.value || {};
+      const apiKey = `dnk_${randomBytes(24).toString('hex')}`;
+      const next = { ...prev, inbound_api_key: apiKey, enabled: true };
+      await repo.setIntegration('doc_system', next, ctx.user.id, today());
+      await audit(repo, ctx, 'doc_nazorat_key_generate', 'integration', null, { key: 'doc_system' });
+      return {
+        api_key: apiKey,
+        preview: `${apiKey.slice(0, 7)}••••${apiKey.slice(-4)}`,
+        ingest_path: '/api/v1/integrations/doc-nazorat/ingest',
+        report_path: '/api/v1/integrations/doc-nazorat/report',
+      };
+    },
+
+    async ingestDocNazorat(ctx, payload) {
+      requireManager(ctx.user);
+      const rawItems = Array.isArray(payload)
+        ? payload
+        : (Array.isArray(payload?.items) ? payload.items : (Array.isArray(payload?.data) ? payload.data : (payload && typeof payload === 'object' ? [payload] : [])));
+      if (!rawItems.length) throw unprocessable('Topshiriq maʼlumotlari boʻsh');
+
+      const t = today();
+      const [orgsList, usersList] = await Promise.all([repo.listOrgs(), repo.listUsers()]);
+      const fallbackAdmin = usersList.find((u) => u.role === 'admin' && u.active) || ctx.user;
+      const actorId = ctx.user?.id || fallbackAdmin?.id;
+      const results = [];
+      let created = 0;
+      let updated = 0;
+      let skipped = 0;
+
+      for (const item of rawItems.slice(0, 200)) {
+        const number = String(item?.number || item?.doc_number || item?.external_id || '').trim().slice(0, 50);
+        const title = String(item?.title || item?.doc_title || item?.subject || '').trim().slice(0, 500);
+        if (!number || !title) { skipped += 1; continue; }
+
+        const typeCandidate = String(item?.type || item?.doc_type || 'Nazorat varaqasi').trim();
+        const type = ['Nazorat varaqasi', 'Xat', 'Buyruq', 'Farmoyish'].includes(typeCandidate) ? typeCandidate : 'Nazorat varaqasi';
+        const deadlineRaw = String(item?.deadline || '').slice(0, 10);
+        const deadline = /^\d{4}-\d{2}-\d{2}$/.test(deadlineRaw) ? deadlineRaw : t;
+        const createdAtRaw = String(item?.created_at || '').slice(0, 10);
+        const createdAt = /^\d{4}-\d{2}-\d{2}$/.test(createdAtRaw) ? createdAtRaw : t;
+        const priority = ['urgent', 'high', 'normal', 'low'].includes(item?.priority) ? item.priority : 'normal';
+        const department = item?.department ? String(item.department).trim().slice(0, 200) : null;
+
+        let orgId = item?.org_id ? Number(item.org_id) : null;
+        if (!orgId || !orgsList.some((o) => o.id === orgId)) {
+          const orgName = String(item?.org_name || item?.org || '').trim();
+          const foundOrg = orgName ? orgsList.find((o) => o.name.toLowerCase() === orgName.toLowerCase()) : null;
+          if (foundOrg) orgId = foundOrg.id;
+          else if (orgName.length >= 2) {
+            orgId = await repo.insertOrg(orgName.slice(0, 200));
+            orgsList.push({ id: orgId, name: orgName.slice(0, 200) });
+          } else {
+            orgId = orgsList[0]?.id || 1;
+          }
+        }
+
+        const empPhone = item?.assignee_phone ? String(item.assignee_phone).replace(/\D/g, '') : '';
+        const empCode = (item?.assignee_code || item?.assignee_login) ? String(item.assignee_code || item.assignee_login).trim().toLowerCase() : '';
+        const empName = item?.assignee_name ? String(item.assignee_name).trim().toLowerCase() : '';
+        let assigneeUser = null;
+        if (item?.assignee_id) assigneeUser = usersList.find((u) => u.id === Number(item.assignee_id) && u.active);
+        if (!assigneeUser && empCode) assigneeUser = usersList.find((u) => u.code?.toLowerCase() === empCode && u.active);
+        if (!assigneeUser && empPhone.length >= 9) assigneeUser = usersList.find((u) => u.phone && u.phone.replace(/\D/g, '').endsWith(empPhone.slice(-9)) && u.active);
+        if (!assigneeUser && empName) assigneeUser = usersList.find((u) => u.name.toLowerCase() === empName && u.active);
+        if (assigneeUser && assigneeUser.role !== 'user') assigneeUser = null;
+
+        const existing = await repo.docByNumber(number);
+        let docId;
+        let taskId;
+        if (!existing) {
+          docId = await tx(db, async (tdb) => {
+            const trepo = createRepo(tdb);
+            const dId = await trepo.insertDoc({
+              number, type, title, org_id: orgId, department, priority,
+              created_by: actorId, created_at: createdAt,
+            });
+            taskId = await trepo.insertTask({
+              doc_id: dId,
+              title: String(item?.task_title || title).trim().slice(0, 500),
+              issued_by: actorId,
+              deadline,
+            });
+            await addEvent(trepo, dId, actorId, 'created', { number, type, source: 'doc_nazorat' });
+            if (assigneeUser) {
+              const doneDate = item?.done_date && /^\d{4}-\d{2}-\d{2}$/.test(String(item.done_date).slice(0, 10)) ? String(item.done_date).slice(0, 10) : null;
+              const aid = await trepo.insertAssignee({ task_id: taskId, user_id: assigneeUser.id, assigned_by: actorId, assigned_at: createdAt, done_date: doneDate });
+              if (item?.note) await trepo.setDone(aid, doneDate, String(item.note).trim().slice(0, 1000), doneDate ? nowIso() : null);
+              await addEvent(trepo, dId, actorId, 'assigned', { to: assigneeUser.id, to_name: assigneeUser.name, source: 'doc_nazorat' });
+              await notify(trepo, assigneeUser.id, 'new_task', `Yangi topshiriq (Doc Nazorat): \u2116 ${number}`, title, dId);
+            }
+            return dId;
+          });
+          created += 1;
+          if (assigneeUser) {
+            await notifyAssignmentTelegram({
+              assigneeUser,
+              docNumber: number,
+              docTitle: title,
+              deadline,
+              docFiles: [],
+            });
+          }
+        } else {
+          docId = existing.id;
+          const doc = await repo.docById(docId);
+          await repo.updateDoc(docId, { title, org_id: orgId, department, priority });
+          taskId = doc?.tasks?.[0]?.id;
+          if (taskId && assigneeUser) {
+            if (!(await repo.assigneeExists(taskId, assigneeUser.id))) {
+              const aid = await repo.insertAssignee({ task_id: taskId, user_id: assigneeUser.id, assigned_by: actorId, assigned_at: createdAt });
+              await addEvent(repo, docId, actorId, 'assigned', { to: assigneeUser.id, to_name: assigneeUser.name, source: 'doc_nazorat' });
+              await notify(repo, assigneeUser.id, 'new_task', `Yangi topshiriq (Doc Nazorat): \u2116 ${number}`, title, docId);
+              if (item?.done_date && /^\d{4}-\d{2}-\d{2}$/.test(String(item.done_date).slice(0, 10))) {
+                await repo.setDone(aid, String(item.done_date).slice(0, 10), item?.note ? String(item.note).slice(0, 1000) : undefined, nowIso());
+              }
+            }
+          }
+          updated += 1;
+        }
+
+        if (item?.file_base64 && item?.file_name && actorId) {
+          try {
+            await this.uploadAttachment({ user: { id: actorId, role: 'admin', name: 'Doc Nazorat API' }, ip: ctx.ip }, {
+              docId, kind: 'document', filename: String(item.file_name), data_base64: String(item.file_base64), note: item?.note || 'Doc Nazorat orqali kelgan fayl',
+            });
+          } catch { /* fayl formati mos kelmasa asosiy hujjat saqlanib qoladi */ }
+        }
+
+        const fresh = await repo.docById(docId);
+        const tObj = fresh?.tasks?.[0];
+        const meta = tObj ? deadlineProgress(tObj, tObj.assignees?.[0] || null, t) : { days_remaining: null, execution_label: '' };
+        results.push({
+          number, doc_id: docId, task_id: taskId || tObj?.id || null,
+          status: tObj ? taskStatus(tObj, t) : 'new',
+          days_remaining: meta.days_remaining,
+          execution_label: meta.execution_label,
+        });
+      }
+
+      const prevCfg = (await repo.getIntegration('doc_system'))?.value || {};
+      await repo.setIntegration('doc_system', {
+        ...prevCfg,
+        last_sync_at: nowIso(),
+        last_sync_count: created + updated,
+        last_error: null,
+      }, actorId, t);
+      await audit(repo, ctx, 'doc_nazorat_ingest', 'integration', null, { created, updated, skipped });
+      return { ok: true, processed: created + updated, created, updated, skipped, items: results };
+    },
+
+    async syncDocNazorat(ctx) {
+      requireAdmin(ctx.user);
+      const saved = (await repo.getIntegration('doc_system'))?.value;
+      if (!saved?.api_url) throw unprocessable('Doc Nazorat API manzili (URL) kiritilmagan');
+      const cleanUrl = await validateExternalUrl(saved.api_url, true);
+      try {
+        const headers = { Accept: 'application/json' };
+        if (saved.token) {
+          headers['X-API-Key'] = saved.token;
+          headers.Authorization = `Bearer ${saved.token}`;
+        }
+        const r = await fetch(cleanUrl, { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(15_000) });
+        if (!r.ok) {
+          const errMsg = `Doc Nazorat API xatosi: HTTP ${r.status}`;
+          await repo.setIntegration('doc_system', { ...saved, last_sync_at: nowIso(), last_error: errMsg }, ctx.user.id, today());
+          return { ok: false, status: 'error', http_status: r.status, message: errMsg };
+        }
+        const body = await r.json().catch(() => null);
+        const list = Array.isArray(body) ? body : (Array.isArray(body?.items) ? body.items : (Array.isArray(body?.data) ? body.data : []));
+        if (!list.length) {
+          await repo.setIntegration('doc_system', { ...saved, last_sync_at: nowIso(), last_sync_count: 0, last_error: null }, ctx.user.id, today());
+          return { ok: true, status: 'success', processed: 0, created: 0, updated: 0, message: 'Doc Nazorat bilan ulanish muvaffaqiyatli, yangi topshiriqlar yoʻq' };
+        }
+        const ingested = await this.ingestDocNazorat(ctx, list);
+        return { ...ingested, status: 'success', message: `Sinxronlandi: ${ingested.created} ta yangi, ${ingested.updated} ta yangilandi` };
+      } catch (e) {
+        const errMsg = `Ulanishda xato: ${e?.message || 'tarmoq xatosi'}`;
+        await repo.setIntegration('doc_system', { ...saved, last_sync_at: nowIso(), last_error: errMsg }, ctx.user.id, today());
+        return { ok: false, status: 'error', message: errMsg };
+      }
+    },
+
+    async docNazoratReport(user, f = {}) {
+      requireManager(user);
+      checkPeriod(f);
+      const t = today();
+      const base = await scopedTasks(user, f);
+      const filtered = base.filter((x) => inPeriod(x, f.year, f.month, f.quarter, f.date));
+      const items = f.status ? filtered.filter((x) => x.status === f.status) : filtered;
+      const summary = summarize(items);
+      const userMap = new Map((await repo.listUsers()).map((u) => [u.id, u]));
+      const orgMap = new Map((await repo.listOrgs()).map((o) => [o.id, o.name]));
+      return {
+        as_of: t,
+        summary,
+        items: items.map((x) => {
+          const totalDays = Math.max(1, daysBetween(x.date || t, x.deadline));
+          const spentDays = Math.max(0, daysBetween(x.date || t, t));
+          const overdueDays = typeof x.days_remaining === 'number' && x.days_remaining < 0 ? Math.abs(x.days_remaining) : 0;
+          const elapsedPct = x.status === 'ok' ? 100 : Math.min(100, Math.round((spentDays / totalDays) * 100));
+          return {
+            doc_id: x.doc_id,
+            task_id: x.id,
+            number: x.doc_number,
+            type: x.doc_type,
+            title: x.doc_title,
+            organization: orgMap.get(x.org_id) || null,
+            created_at: x.date,
+            deadline: x.deadline,
+            status: x.status,
+            status_label: STATUS_LABELS[x.status] || x.status,
+            days_remaining: x.days_remaining,
+            overdue_days: overdueDays,
+            elapsed_pct: elapsedPct,
+            execution_label: x.execution_label,
+            assignees: x.assignees.map((a) => ({
+              user_id: a.user_id,
+              name: userMap.get(a.user_id)?.name || null,
+              phone: userMap.get(a.user_id)?.phone || null,
+              status: a.status,
+              days_remaining: a.days_remaining,
+              execution_label: a.execution_label,
+              done_date: a.done_date,
+              completion_note: a.completion_note || null,
+            })),
+          };
+        }),
+      };
+    },
+
     // ---- bildirishnomalar ----
     listNotifications: (user) => repo.listNotifications(user.id),
     countUnread: async (user) => ({ count: await repo.countUnread(user.id) }),
@@ -1337,6 +1664,26 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
       const id = await mapUnique(() => repo.insertOrg(name), 'Bunday nomli tashkilot allaqachon mavjud');
       await audit(repo, ctx, 'org_create', 'organization', id, { name });
       return repo.orgById(id);
+    },
+    async updateOrganization(ctx, orgId, { name }) {
+      requireManager(ctx.user);
+      const cur = await repo.orgById(orgId);
+      if (!cur) throw notFound('Tashkilot topilmadi');
+      const dup = await repo.orgByName(name);
+      if (dup && dup.id !== orgId) throw conflict('Bunday nomli tashkilot allaqachon mavjud');
+      await mapUnique(() => repo.updateOrg(orgId, name), 'Bunday nomli tashkilot allaqachon mavjud');
+      await audit(repo, ctx, 'org_update', 'organization', orgId, { name });
+      return repo.orgById(orgId);
+    },
+    async deleteOrganization(ctx, orgId) {
+      requireAdmin(ctx.user);
+      const cur = await repo.orgById(orgId);
+      if (!cur) throw notFound('Tashkilot topilmadi');
+      if ((await repo.countOrgRefs(orgId)) > 0) {
+        throw conflict('Ushbu tashkilotda xodimlar yoki hujjatlar mavjud, avval ularni boshqa tashkilotga oʻtkazing');
+      }
+      await repo.deleteOrg(orgId);
+      await audit(repo, ctx, 'org_delete', 'organization', orgId, { name: cur.name });
     },
     async listSms(user) { requireManager(user); return repo.listSms(); },
     async listAudit(user, { page, per_page }) {
@@ -1355,3 +1702,4 @@ export function createService({ db, repo, tokens, config, now = () => new Date()
     },
   };
 }
+  

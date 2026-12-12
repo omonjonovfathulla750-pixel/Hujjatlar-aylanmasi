@@ -334,18 +334,22 @@ test('POST /auth/register-employee: faqat U001 orqali yangi xodim yaratadi, U001
     const u1Tok = await t.tokenFor('U001');
     const u4Tok = await t.tokenFor('U004');
     // Oddiy xodim yoki admin bu endpointni ishlata olmaydi
-    assert.equal((await t.api('POST', '/auth/register-employee', { token: u4Tok, body: { full_name: 'Test', position: 'Mutaxassis', login: 'test_emp', password: 'Password123' } })).status, 403);
-    assert.equal((await t.api('POST', '/auth/register-employee', { token: admin, body: { full_name: 'Test', position: 'Mutaxassis', login: 'test_emp2', password: 'Password123' } })).status, 403);
+    assert.equal((await t.api('POST', '/auth/register-employee', { token: u4Tok, body: { full_name: 'Test', position: 'Mutaxassis', phone: '+998901112233', login: 'test_emp', password: 'Password123' } })).status, 403);
+    assert.equal((await t.api('POST', '/auth/register-employee', { token: admin, body: { full_name: 'Test', position: 'Mutaxassis', phone: '+998901112233', login: 'test_emp2', password: 'Password123' } })).status, 403);
+    // Telefon raqamisiz yoki noto'g'ri raqam bilan -> 422
+    assert.equal((await t.api('POST', '/auth/register-employee', { token: u1Tok, body: { full_name: 'Test', position: 'Mutaxassis', login: 'no_phone', password: 'Password123', password_confirm: 'Password123' } })).status, 422);
+    assert.equal((await t.api('POST', '/auth/register-employee', { token: u1Tok, body: { full_name: 'Test', position: 'Mutaxassis', phone: '123', login: 'bad_phone', password: 'Password123', password_confirm: 'Password123' } })).status, 422);
     // Band login (case-insensitive) -> 409
-    assert.equal((await t.api('POST', '/auth/register-employee', { token: u1Tok, body: { full_name: 'Test', position: 'Mutaxassis', login: 'ADMIN', password: 'Password123' } })).status, 409);
+    assert.equal((await t.api('POST', '/auth/register-employee', { token: u1Tok, body: { full_name: 'Test', position: 'Mutaxassis', phone: '+998901112233', login: 'ADMIN', password: 'Password123' } })).status, 409);
     // Muvaffaqiyatli ro'yxatdan o'tish
     const res = await t.api('POST', '/auth/register-employee', {
       token: u1Tok,
-      body: { full_name: 'Rustam Karimov', position: 'Moliya bo‘limi yetakchi mutaxassisi', login: 'r_karimov', password: 'Password123', password_confirm: 'Password123' },
+      body: { full_name: 'Rustam Karimov', position: 'Moliya bo‘limi yetakchi mutaxassisi', phone: '+998901234567', login: 'r_karimov', password: 'Password123', password_confirm: 'Password123' },
     });
     assert.equal(res.status, 201);
     assert.ok(res.body.access_token && res.body.refresh_token);
     assert.equal(res.body.user.role, 'user');
+    assert.equal(res.body.user.phone, '+998901234567');
     assert.equal(res.body.user.onboarding_required, false);
     assert.ok(res.body.user.created_at);
     // U001 o'zgarmagan va faol
@@ -711,6 +715,106 @@ test('integratsiya token maskalash, SSRF bloklash, login registrsizligi, viewed 
     assert.equal(clr.status, 200);
     const refAfter = await t.api('POST', '/auth/refresh', { body: { refresh_token: admRefresh } });
     assert.equal(refAfter.status, 200);
+  } finally { await close(); }
+});
+
+test('tashkilotlarni tahrirlash va o‘chirish hamda bog‘langan tashkilotni himoyalash', async () => {
+  const { t, admin, close } = await env();
+  try {
+    const uTok = await t.tokenFor('U001');
+    const cr = await t.api('POST', '/organizations', { token: admin, body: { name: 'Yangi Departament' } });
+    assert.equal(cr.status, 201);
+    const oid = cr.body.id;
+
+    // Oddiy xodim tahrirlay/o'chira olmaydi
+    assert.equal((await t.api('PATCH', `/organizations/${oid}`, { token: uTok, body: { name: 'Boshqa' } })).status, 403);
+    assert.equal((await t.api('DELETE', `/organizations/${oid}`, { token: uTok })).status, 403);
+
+    // Admin nomini tahrirlaydi
+    const up = await t.api('PATCH', `/organizations/${oid}`, { token: admin, body: { name: 'Tahrirlangan Boshqarma' } });
+    assert.equal(up.status, 200);
+    assert.equal(up.body.name, 'Tahrirlangan Boshqarma');
+
+    // Bo'sh tashkilotni o'chirish -> 204
+    const del = await t.api('DELETE', `/organizations/${oid}`, { token: admin });
+    assert.equal(del.status, 204);
+
+    // Foydalanuvchi/hujjat biriktirilgan 1-tashkilotni o'chirish bloklanadi (409)
+    assert.equal((await t.api('DELETE', '/organizations/1', { token: admin })).status, 409);
+  } finally { await close(); }
+});
+
+test('Doc Nazorat API kaliti, webhook ingest, sinxronlash xatoligi va proporsional ijro hisoboti', async () => {
+  const { t, admin, close } = await env();
+  try {
+    const keyRes = await t.api('POST', '/integrations/doc-nazorat/key', { token: admin, body: {} });
+    assert.equal(keyRes.status, 200);
+    assert.match(keyRes.body.api_key, /^dnk_/);
+
+    // API kalit GET /integrations da to'liq ko'rinmasligi (maskalangan bo'lishi) kerak
+    const ints = await t.api('GET', '/integrations', { token: admin });
+    const dn = ints.body.data.find((x) => x.key === 'doc_system');
+    assert.ok(dn && dn.value.has_inbound_api_key);
+    assert.ok(!dn.value.inbound_api_key);
+    assert.ok(dn.value.inbound_key_preview.includes('••••'));
+
+    // Noto'g'ri API kalit -> 401
+    const badIngest = await fetch(`${t.base}/api/v1/integrations/doc-nazorat/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': 'dnk_wrong' },
+      body: JSON.stringify({ number: 'DN-ERR', title: 'Test', deadline: todayIn('Asia/Tashkent') }),
+    });
+    assert.equal(badIngest.status, 401);
+
+    // To'g'ri X-API-Key bilan Doc Nazorat dan topshiriq tushadi va proporsional muddat hisoblanadi
+    const today = todayIn('Asia/Tashkent', t.clock.t);
+    const dl5 = addDays(today, 5);
+    const okIngest = await fetch(`${t.base}/api/v1/integrations/doc-nazorat/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': keyRes.body.api_key },
+      body: JSON.stringify({ number: 'DN-2026-77', title: 'Doc Nazorat topshirigʻi', deadline: dl5, assignee_login: 'U001', type: 'Nazorat varaqasi' }),
+    });
+    assert.equal(okIngest.status, 200);
+    const ingestBody = await okIngest.json();
+    assert.equal(ingestBody.created, 1);
+    assert.equal(ingestBody.items[0].days_remaining, 5);
+
+    // Xuddi shu API kalit bilan hisobotni olish va qolgan kunlarni tekshirish
+    const repRes = await fetch(`${t.base}/api/v1/integrations/doc-nazorat/report`, {
+      headers: { 'X-API-Key': keyRes.body.api_key },
+    });
+    assert.equal(repRes.status, 200);
+    const rep = await repRes.json();
+    const row = rep.items.find((x) => x.number === 'DN-2026-77');
+    assert.ok(row);
+    assert.equal(row.days_remaining, 5);
+    assert.equal(row.overdue_days, 0);
+    assert.match(row.execution_label, /5 kun qoldi/);
+    assert.equal(typeof row.elapsed_pct, 'number');
+  } finally { await close(); }
+});
+
+test('PDF, RTF va ZIP formatlari uchun ichki previewAttachment ishlaydi', async () => {
+  const { previewPdf, previewRtf, previewZipList } = await import('../../src/preview.js');
+  const pdfSample = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\nstream\nBT (Salom Nazorat) Tj ET\nendstream\n/Type /Page\n%%EOF', 'latin1');
+  const p = previewPdf(pdfSample);
+  assert.equal(p.kind, 'pdf');
+  assert.ok(p.page_count >= 1);
+  assert.ok(p.pages[0].includes('Salom Nazorat'));
+
+  const rtfSample = Buffer.from('{\\rtf1\\ansi Salom \\u1178?\\u1203?}', 'latin1');
+  const r = previewRtf(rtfSample);
+  assert.equal(r.kind, 'text');
+  assert.ok(r.text.includes('Salom'));
+
+  // Haqiqiy ZIP (excel eksportdan olingan) orqali arxiv tarkibini tekshiramiz
+  const { t, admin, close } = await env();
+  try {
+    const xRes = await fetch(`${t.base}/api/v1/reports/export.xlsx`, { headers: { Authorization: `Bearer ${admin}` } });
+    const zipBuf = Buffer.from(await xRes.arrayBuffer());
+    const z = previewZipList(zipBuf);
+    assert.equal(z.kind, 'archive');
+    assert.ok(z.entries.some((e) => e.name.endsWith('.xml')));
   } finally { await close(); }
 });
 
